@@ -19,7 +19,7 @@ Signal/phase hooks、Process/capture、DNS resolver/cache、Happy Eyeballs 核�
 - C++14 编译器（已测试 g++ 13、clang++ 18）
 - CMake ≥ 3.14（使用 CMakePresets.json 需 ≥ 3.21）
 - libuv ≥ 1.40：优先 `find_package(libuv)`，其次 pkg-config，最后 FetchContent（v1.48.0）
-- co2：优先 `find_package(co2 CONFIG)`，否则 FetchContent（固定提交 `0be5ab2f1b72be3755d8d13fb02d4bf32f652539`，见 `UVCO_CO2_GIT_TAG`）。`find_package(co2)` 必须通过 `cmake/co2_capability.cpp`（含就地左值等待，要求 0be5ab2 或更新）
+- co2：优先 `find_package(co2 CONFIG)`，否则 FetchContent（固定提交 `cb51fc2e3c1c63b429d6bdf7f9d4eacde17e4600`，见 `UVCO_CO2_GIT_TAG`）。`find_package(co2)` 必须通过 `cmake/co2_capability.cpp`（就地左值等待、`TaskAccess::stateOf`、`join()` / `syncWait` 返回 `co2::optional`、`scheduleOn` 作为取消点；要求 cb51fc2 或更新）
 
 ## 构建与测试
 
@@ -93,8 +93,8 @@ cmake --build build/consumer
 #include <uvco/uvco.hpp>
 
 auto work(uvco::Loop& loop, co2::ThreadPool& pool) CO2_BEG(co2::Task<int>, (loop, pool)) {
-    CO2_AWAIT(co2::scheduleOn(pool));  // 去线程池算点东西
-    CO2_AWAIT(co2::scheduleOn(loop));  // 回到 loop 线程后才能碰 libuv
+    CO2_AWAIT(co2::scheduleOn(pool));  // 去线程池算点东西（取消点：token 已请求则协程以停止结束）
+    CO2_AWAIT(co2::scheduleOn(loop));  // 回到 loop 线程后才能碰 libuv；收尾 hop 请用 unstoppable(scheduleOn(...))
     CO2_RETURN(42);
 }
 CO2_END

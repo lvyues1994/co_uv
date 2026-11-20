@@ -84,17 +84,17 @@ flowchart TB
 - 内部 `uv_async` 默认 unref，不单独保活 `uv_run`。跨线程工作靠 `keepAlive_` 计数：`run()` 期间以及用户持有的 `Loop::KeepAlive` 会使 async 被 ref。把工作交给 loop 看不见的线程、之后再 `schedule()` / `post()` 回来的代码必须持有 `KeepAlive`，否则 `drain()` 可能在投递到达前返回；带着存活的 `KeepAlive` 析构 Loop 是契约违规。
 - 首次构造时（每进程一次），若 `SIGPIPE` 仍为默认动作则忽略它，向已关闭的连接写入返回 `EPIPE` 而不是杀死进程；用户已设置的动作不变。
 
-`run(loop, task, token = {})` 是 loop 版 `syncWait`：在 loop 线程、且没有另一个 `run()` 进行时启动 Task，`uv_run` 直到该 Task 完成，返回值或重抛异常。可选 `token` 成为整棵任务树的根 `stop_token`。若 Task 在别的线程完成，完成通知先经 `schedule()` 回到 loop 线程再停止 `uv_run`。`run()` **不**关闭用户句柄。
+`run(loop, task, token = {})` 是 loop 版 `syncWait`：在 loop 线程、且没有另一个 `run()` 进行时启动 Task，`uv_run` 直到该 Task 完成。可选 `token` 成为整棵任务树的根 `stop_token`。若 Task 在别的线程完成，完成通知先经 `schedule()` 回到 loop 线程再停止 `uv_run`。`run()` **不**关闭用户句柄。Task 以 co2 "已停止"结束时，`Result` 任务返回 `Errc::canceled`，其它任务抛出 `std::system_error(Errc::canceled)`；普通异常仍在这里重抛。生成的 JoinHandle 请用 `uvco::join`，映射规则相同（`~Loop` 仍以 `Errc::aborted` 作为已完成的值，不是空 optional）。
 
 `drain(loop)` 运行直到没有活动句柄/请求、没有排队协程、没有存活的 `KeepAlive`。
 
 ### 3.2 Task、stop_token、CancelHook
 
-协程是 co2 `Task`。uvco 不重新实现调度器或 Promise 类型。取消令牌沿 Task 等待链借用（co2 `0be5ab2` 起不再每次拷贝）。
+协程是 co2 `Task`。uvco 不重新实现调度器或 Promise 类型。取消令牌沿 Task 等待链借用（不再每次拷贝）。`scheduleOn` 是取消点：hop 之后若 token 已请求，协程以停止结束（uvco 映射为 `Errc::canceled`）；必须完成的 hop 用 `co2::unstoppable(co2::scheduleOn(...))`。
 
 `CancelHook` 把 `stop_callback`（可能在任意线程触发）投递到 loop 线程，再对仍在途的请求执行取消。停止不可能时立即返回；否则把回调 placement-new 到内联存储，不为 hook 再分配。内部 hook 必须是 `noexcept`。
 
-`find_package(co2)` 不带数字版本（预览包会拒绝），但必须通过 `cmake/co2_capability.cpp`：包括 TaskAccess/FrameHeader 表面，以及**左值 co_await 就地等待**（要求 co2 `0be5ab2` 或更新）。FetchContent 锁定提交见 `UVCO_CO2_GIT_TAG`。
+`find_package(co2)` 不带数字版本（预览包会拒绝），但必须通过 `cmake/co2_capability.cpp`：包括 TaskAccess/FrameHeader 表面、**左值 co_await 就地等待**、`TaskAccess::stateOf`、`join()` / `syncWait` 返回 `co2::optional`，以及 `scheduleOn` 作为取消点（要求 co2 `cb51fc2` 或更新）。FetchContent 锁定提交见 `UVCO_CO2_GIT_TAG`。
 
 ### 3.3 HandleBlock 与 HandleRef
 
@@ -212,7 +212,7 @@ Timer、Signal、Idle/Prepare/Check、FsEvent、FsPoll 共用同一套内核，�
 | 语言 | C++14；已测 g++ 13、clang++ 18 |
 | CMake | ≥ 3.14（presets 需 ≥ 3.21） |
 | libuv | ≥ 1.40：`find_package` → pkg-config → FetchContent `v1.48.0` |
-| co2 | `find_package(co2 CONFIG)`（无版本号）或 FetchContent，锁定 `0be5ab2f1b72be3755d8d13fb02d4bf32f652539`，并通过就地左值能力探测 |
+| co2 | `find_package(co2 CONFIG)`（无版本号）或 FetchContent，锁定 `cb51fc2e3c1c63b429d6bdf7f9d4eacde17e4600`，并通过 `cmake/co2_capability.cpp` |
 | 默认目标 | `uvco::uvco`（INTERFACE） |
 | `UVCO_ENABLE_KCP` | 默认 OFF；开启后提供静态库 `uvco::kcp`（vendor ikcp 原样嵌入，C 适配 TU 把 `IOFFSETOF` 换成 `offsetof`） |
 | `UVCO_BUILD_TESTS` | 顶层工程默认 ON，包含测试与使用手册示例 |

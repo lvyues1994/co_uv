@@ -5,6 +5,7 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Added
+- `uvco::join(JoinHandle&)`：解开 co2 `JoinHandle::join()` 返回的 `optional`；空值（已停止）与 `run()` 一样映射为 `Errc::canceled`。
 - 架构、模块设计、时序图与使用手册（见 [docs/README.md](docs/README.md)），以及可编译的 `examples/`（`UVCO_BUILD_EXAMPLES` 默认随测试打开，并注册为 ctest）。
 - 实验 KCP 可选 target（默认 OFF）：固定原样 vendor、纯核、消息/stream、共享 UDP endpoint 与有界显式 accept。
 - C++14/co2 + libuv 的 Result、Loop、请求/句柄生命周期与取消基础层。
@@ -18,8 +19,10 @@
 
 ### Changed
 - BufferedReader 与 KcpEndpointBlock 的泵函数改为 CO2_BEG_MEMBER 成员协程，去掉静态 *Task/self 转接；公开行为不变。
-- ReqAwaiter 不再提供 `operator_co_await() &` 包装：左值等待改由 co2 就地完成；`find_package(co2)` 需通过就地左值能力探测（0be5ab2 或更新）。公开等待语义不变。
-- FetchContent 锁定的 co2 升级到 `0be5ab2f1b72be3755d8d13fb02d4bf32f652539`（仍为 0.3.0-pre）；公开 API 与热路径 64B 槽不变。
+- ReqAwaiter 不再提供 `operator_co_await() &` 包装：左值等待改由 co2 就地完成；`find_package(co2)` 需通过能力探测（当前要求 cb51fc2 或更新）。公开等待语义不变。
+- FetchContent 锁定的 co2 升级到 `cb51fc2e3c1c63b429d6bdf7f9d4eacde17e4600`（仍为 0.3.0-pre）。热路径 64B 槽与就地左值等待不变。
+- co2 的三种结束通道中，"已停止"在 uvco 里映射为 `Errc::canceled`（`run()`、`uvco::join`、`whenAny` / `whenAllResults` 收集），不单独公开 stopped 状态；已停止的 Task 不会再调用 `takeResult()`。
+- `scheduleOn` 在 cb51fc2 起是取消点：token 已请求时 hop 之后协程以停止结束。必须完成的 hop 写 `co2::unstoppable(co2::scheduleOn(...))`。
 - WriteAwaiter 热路径保持 co2 默认64B槽内联，pending native Req 才拥有 CancelHook；try_write 成功的右值 await 不再装箱分配。
 - BufferedReader 与 process capture 直接读入带异常/取消回滚的 string 尾部；已提交字节、输出 cap、EOF 与 reap 契约不变。
 - Work 构造不创建取消状态：无 token callable 不分配内部停止状态，合作式 callable 每次真正提交创建新状态；晚到取消规则不变。

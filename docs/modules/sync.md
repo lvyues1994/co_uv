@@ -4,7 +4,7 @@
 
 在**单个 loop 线程**内提供协程式同步：手动复位事件、公平互斥锁、FIFO 通道。组合子见 [combinators.md](combinators.md)。
 
-头文件：`<uvco/sync.hpp>`。只能在 loop 线程使用（契约）。跨线程请先 `scheduleOn(loop)`。
+头文件：`<uvco/sync.hpp>`。只能在 loop 线程使用（契约）。跨线程请先 `scheduleOn(loop)`（这是取消点；收尾 hop 用 `unstoppable(scheduleOn(loop))`）。
 
 ## 公开 API
 

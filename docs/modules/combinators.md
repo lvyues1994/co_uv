@@ -24,7 +24,7 @@
 - **启动顺序**：`whenAny` / `whenAllResults` 从左到右启动。某个分支失败后，尚未启动的分支直接销毁。`timeout` 先启动 op，op 同步完成则计时器根本不启动。`runUntil` 先启动 stops，已满足的 stop 让 op 不启动。
 - **完成**：必须等**所有已启动**分支结束才把结果交给等待者（结构化并发）。忽略取消且永不结束的分支会挡住整个组合子。
 - **优先级**：异常 > 首个业务错误 > 取消。分支结果在取出/移动/构造时抛异常，续体仍是 noexcept：异常记入该分支，取消其余分支，等全部已启动分支结束后在 `await_resume` 重抛；落败者的异常也不丢。
-- **取消**：父 token 已请求则尽早 `canceled`，并停止已启动兄弟。`timeout` 的父取消是 `canceled`，不是 `timed_out`。
+- **取消**：父 token 已请求则尽早 `canceled`，并停止已启动兄弟。兄弟若在 `scheduleOn` 等取消点以 co2 "已停止"结束，收集时映射为 `Errc::canceled`，不会对已停止的 Task 调用 `takeResult()`。`timeout` 的父取消是 `canceled`，不是 `timed_out`。必须忽略取消才能跑完的分支，应在 hop 上使用 `co2::unstoppable(co2::scheduleOn(...))`。
 - **timeout 与写**：若 `op` 是挂起的 stream `write`，超时会取消该 write，从而**关闭整个流**（见 [stream.md](stream.md)）。
 
 ## 内部要点

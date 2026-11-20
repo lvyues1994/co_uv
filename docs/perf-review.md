@@ -18,7 +18,7 @@
 
 以下仓内路径均相对于`include/uvco/`。§1–5 审计时第三方 co2 为
 `a265e5771b0e3ca68d6d473b9bb410fadddf4c23`；当前 FetchContent 锁定为
-`0be5ab2f1b72be3755d8d13fb02d4bf32f652539`（`UVCO_CO2_GIT_TAG`），默认 await 槽仍为 64B。
+`cb51fc2e3c1c63b429d6bdf7f9d4eacde17e4600`（`UVCO_CO2_GIT_TAG`），默认 await 槽仍为 64B。
 
 ## 2. 每条数据路径的复制/所有权
 
