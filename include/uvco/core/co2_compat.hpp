@@ -16,6 +16,13 @@ using co2::detail::HandleAccess;
 using co2::detail::LateInit;
 using co2::detail::ResultStorage;
 using co2::detail::TaskAccess;
+using co2::detail::TaskState;
 using co2::detail::noopDestroy;
 using co2::detail::stopTokenOf;
+
+template <class T>
+bool isStopped(co2::Task<T> const& task) noexcept {
+    return TaskAccess::stateOf(task) == TaskState::stopped;
+}
+
 }}}

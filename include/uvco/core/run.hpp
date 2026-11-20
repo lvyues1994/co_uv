@@ -1,12 +1,15 @@
 #pragma once
 
 #include "uvco/core/co2_compat.hpp"
+#include "uvco/core/task_result.hpp"
 
+#include <system_error>
 #include <type_traits>
 #include <utility>
 
 #include <co2/coroutine_handle.hpp>
 #include <co2/stop_token.hpp>
+#include <co2/spawn.hpp>
 #include <co2/task.hpp>
 
 #include "uvco/core/config.hpp"
@@ -23,7 +26,8 @@
 //
 // run() 返回时只保证这个 Task 已经完成；同一 loop 上的其他协程与句柄保持原样
 // （Loop 由用户持有，见 docs/architecture.md §7），下一次 run() 会继续驱动它们。
-// Task 的异常在这里重抛。
+// Task 的异常在这里重抛。若 Task 以 co2 的"已停止"结束，Result 任务返回
+// Errc::canceled；非 Result 任务抛出 std::system_error(Errc::canceled)。
 //
 // drain(loop)：运行直到 loop 无事可做——没有活动的句柄 / 请求、没有排队的协程、没有存活的
 // Loop::KeepAlive（例如 spawn 到 loop 上的根 Task、还开着的服务端）。把工作交给别的线程
@@ -72,9 +76,21 @@ template <class T> T run(Loop& loop, co2::Task<T> task, co2::stop_token token = 
     detail::RunCompletion completion{loop};
     ::uvco::detail::co2compat::TaskAccess::start(task, completion.handle(), std::move(token));
     if (not completion.finished) loop.runUntilStopped(completion.finished);
-    return ::uvco::detail::co2compat::TaskAccess::takeResult(task);
+    return ::uvco::detail::takeUvcoTaskResult(task);
 }
 
 inline void drain(Loop& loop) { loop.runUntilIdle(); }
+
+// Join a spawned Task, mapping co2's empty optional (stopped) the same way as run().
+template <class T> T join(co2::JoinHandle<T>& handle) {
+    auto out = handle.join();
+    if (not out) return detail::stoppedToUvco<T>();
+    return std::move(*out);
+}
+
+inline void join(co2::JoinHandle<void>& handle) {
+    auto out = handle.join();
+    if (not out) throw std::system_error(make_error_code(Errc::canceled));
+}
 
 } // namespace uvco

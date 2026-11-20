@@ -119,4 +119,20 @@ TEST_CASE("run() forwards the root stop_token") {
     CHECK(uvco::run(loop, readsToken(source), source.get_token()));
 }
 
+auto hopsUntilStop(uvco::Loop& loop)
+    CO2_BEG(co2::Task<uvco::Result<int>>, (loop)) {
+    for (;;) CO2_AWAIT(co2::scheduleOn(loop));
+    CO2_RETURN(uvco::Result<int>{0});
+}
+CO2_END
+
+TEST_CASE("run() maps a co2-stopped task to Errc::canceled") {
+    uvco::Loop loop;
+    co2::stop_source source;
+    source.request_stop();
+    auto const r = uvco::run(loop, hopsUntilStop(loop), source.get_token());
+    CHECK(not r);
+    CHECK(r.error() == uvco::Errc::canceled);
+}
+
 UVCO_TEST_MAIN

@@ -277,9 +277,21 @@ inline BranchEnd collectValue(co2::Task<void>& task,
     return BranchEnd::success;
 }
 template <class V>
+BranchEnd collectStopped(::uvco::detail::co2compat::ResultStorage<V>& slot, std::true_type) {
+    slot = V{Errc::canceled};
+    return BranchEnd::cancelled;
+}
+template <class V>
+BranchEnd collectStopped(::uvco::detail::co2compat::ResultStorage<V>&, std::false_type) noexcept {
+    return BranchEnd::cancelled;
+}
+
+template <class V>
 BranchEnd collect(co2::Task<V>& task, ::uvco::detail::co2compat::ResultStorage<V>& slot,
                   std::exception_ptr& exception) noexcept {
     try {
+        if (::uvco::detail::co2compat::isStopped(task))
+            return collectStopped(slot, IsResult<V>{});
         if (::uvco::detail::co2compat::TaskAccess::hasError(task))
             ::uvco::detail::co2compat::TaskAccess::rethrowError(task);
         return collectValue(task, slot);
