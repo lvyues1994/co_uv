@@ -20,7 +20,7 @@ include(cmake/uvcoDependencies.cmake)
 set(UVCO_CO2_GIT_REPOSITORY "https://github.com/lvyues1994/coro.git"
     CACHE STRING "co2 git repository used when find_package(co2) fails")
 # 固定到已验证的提交，保证 FetchContent 回退可复现。
-set(UVCO_CO2_GIT_TAG "0be5ab2f1b72be3755d8d13fb02d4bf32f652539"
+set(UVCO_CO2_GIT_TAG "cb51fc2e3c1c63b429d6bdf7f9d4eacde17e4600"
     CACHE STRING "co2 git tag/commit used when find_package(co2) fails")
 set(UVCO_LIBUV_GIT_TAG "v1.48.0"
     CACHE STRING "libuv git tag used when no system libuv is found")
@@ -47,7 +47,7 @@ endif()
 uvco_check_co2(_uvco_co2_ok "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/co2_capability.cpp")
 if(NOT _uvco_co2_ok)
-    message(FATAL_ERROR "Incompatible co2: uvco requires co2 that awaits lvalues in place (0be5ab2 or later) and the current TaskAccess/FrameHeader surface; see cmake/co2_capability.cpp")
+    message(FATAL_ERROR "Incompatible co2: uvco requires co2 cb51fc2 or later (lvalue in-place await, TaskAccess::stateOf, JoinHandle::join / syncWait returning co2::optional, scheduleOn as a cancel point); see cmake/co2_capability.cpp")
 endif()
 
 # ---- libuv --------------------------------------------------------------------
