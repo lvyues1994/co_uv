@@ -522,7 +522,7 @@ auto stubborn(uvco::Loop& loop, std::chrono::milliseconds d, bool& finished)
     CO2_BEG(co2::Task<uvco::Result<int>>, (loop, d, finished), Clock::time_point start;) {
     start = Clock::now();
     while (Clock::now() - start < d)
-        CO2_AWAIT(co2::scheduleOn(loop));
+        CO2_AWAIT(co2::unstoppable(co2::scheduleOn(loop)));
     finished = true;
     CO2_RETURN(uvco::Result<int>{-1});
 }

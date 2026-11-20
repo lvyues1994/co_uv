@@ -51,7 +51,7 @@ struct Payload {
 auto value(uvco::Loop& loop,State& state,int yields,State* arm=nullptr)
  CO2_BEG(co2::Task<Payload>, (loop,state,yields,arm),int i=0;co2::stop_token token;) {
  CO2_AWAIT_SET(token,co2::getStopToken());
- for(i=0;i<yields;++i)CO2_AWAIT(co2::scheduleOn(loop));
+ for(i=0;i<yields;++i)CO2_AWAIT(co2::unstoppable(co2::scheduleOn(loop)));
  state.canceled=token.stop_requested();state.finished=true;
  if(arm)arm->throwStage=0;
  CO2_RETURN(Payload{state});
@@ -60,7 +60,7 @@ auto value(uvco::Loop& loop,State& state,int yields,State* arm=nullptr)
 auto peer(uvco::Loop& loop,State& state,int yields,State* arm=nullptr,bool throwBody=false)
  CO2_BEG(co2::Task<int>, (loop,state,yields,arm,throwBody),int i=0;co2::stop_token token;) {
  CO2_AWAIT_SET(token,co2::getStopToken());
- for(i=0;i<yields;++i)CO2_AWAIT(co2::scheduleOn(loop));
+ for(i=0;i<yields;++i)CO2_AWAIT(co2::unstoppable(co2::scheduleOn(loop)));
  state.canceled=token.stop_requested();state.finished=true;
  if(arm)arm->throwStage=0;
  if(throwBody)throw MoveFailure{"body"};
@@ -113,7 +113,7 @@ auto bodyRace(uvco::Loop& loop,State& body,State& other,bool losing)
 
 auto wrappedValue(uvco::Loop& loop,State& state)
  CO2_BEG(co2::Task<uvco::Result<Payload>>, (loop,state)) {
- CO2_AWAIT(co2::scheduleOn(loop));
+ CO2_AWAIT(co2::unstoppable(co2::scheduleOn(loop)));
  state.finished=true;
  CO2_RETURN(uvco::Result<Payload>{Payload{state}});
 } CO2_END
@@ -126,7 +126,7 @@ auto wrappedRace(uvco::Loop& loop,State& state,State& other)
 
 auto poolValue(co2::ThreadPool& pool,State& state,std::atomic<int>& ready)
  CO2_BEG(co2::Task<Payload>, (pool,state,ready)) {
- CO2_AWAIT(co2::scheduleOn(pool));
+ CO2_AWAIT(co2::unstoppable(co2::scheduleOn(pool)));
  ready.fetch_add(1,std::memory_order_acq_rel);
  while(ready.load(std::memory_order_acquire)<2)std::this_thread::yield();
  state.finished=true;
