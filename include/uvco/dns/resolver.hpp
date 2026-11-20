@@ -8,6 +8,7 @@
 #include <co2/co2.hpp>
 #include "uvco/dns/dns.hpp"
 #include "uvco/core/handle.hpp"
+#include "uvco/core/task_result.hpp"
 namespace uvco {
 using AddressList = std::shared_ptr<std::vector<SocketAddress> const>;
 struct DnsCacheOptions {
@@ -219,7 +220,7 @@ class ResolverBlock final : public HandleBlock {
         Result<AddressList> result = Errc::no_memory;
         std::exception_ptr exception;
         try {
-            auto addresses = co2compat::TaskAccess::takeResult(flight.task);
+            auto addresses = ::uvco::detail::takeUvcoTaskResult(flight.task);
             if (!addresses)
                 result = addresses.error();
             else

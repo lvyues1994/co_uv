@@ -859,10 +859,12 @@ inline void KcpEndpointBlock::finishPump(bool rx) noexcept {
     Errc failure = Errc::aborted;
     bool failed = false;
     try {
-        if (rx)
-            co2compat::TaskAccess::takeResult(rxTask_);
-        else
+        if (rx) {
+            if (not co2compat::isStopped(rxTask_))
+                co2compat::TaskAccess::takeResult(rxTask_);
+        } else if (not co2compat::isStopped(txTask_)) {
             co2compat::TaskAccess::takeResult(txTask_);
+        }
     } catch (std::bad_alloc const &) {
         failed = true;
         failure = Errc::no_memory;

@@ -43,6 +43,9 @@ class CatchConnectTask {
     }
     std::exception_ptr await_resume() noexcept {
         try {
+            // A stopped child is a cancellation already recorded on ConnectRaceState.
+            // Task::await_resume() treats stopped as a contract violation.
+            if (co2compat::isStopped(task_)) return {};
             task_.await_resume();
             return {};
         } catch (...) {
@@ -64,6 +67,10 @@ class ConnectGroupAwaiter {
         return co2compat::TaskAccess::arm(task_, h, token_);
     }
     void await_resume() {
+        // whenAll completes as stopped if any child does. The race already
+        // recorded canceled/timed_out/error on ConnectRaceState; do not
+        // takeResult(), which would be a contract violation.
+        if (co2compat::isStopped(task_)) return;
         co2compat::TaskAccess::takeResult(task_);
     }
 
@@ -315,6 +322,10 @@ inline auto connectGroup(ConnectRaceState &s, std::string host, std::uint16_t po
     for (auto &slot : s.slots)
         tasks.push_back(guardConnectTask(s, connectWorker(s, *slot), slot.get()));
     tasks.push_back(guardConnectTask(s, connectController(s)));
+    // Children finish through uvco CancelHook as values (void), not as co2
+    // "stopped". whenAll therefore normally completes on the value channel.
+    // If a child is nevertheless stopped, ConnectGroupAwaiter maps that to a
+    // no-op resume and connect() returns the error already stored on state.
     CO2_AWAIT(co2::whenAll(std::move(tasks)));
 }
 CO2_END
