@@ -89,7 +89,7 @@ TEST_CASE("FsEvent pre-cancel preserves buffered data and first loop completion 
     pending.requestStop();
     inject("completed-before-cancel-dispatch");
     CHECK(pending.isReady());
-    r = pending.join();
+    r = uvco::join(pending);
     CHECK(r && r->filename == "completed-before-cancel-dispatch");
     auto closed = co2::spawn(loop, rawNext(*watcher));
     pump(loop);
@@ -97,7 +97,7 @@ TEST_CASE("FsEvent pre-cancel preserves buffered data and first loop completion 
     CHECK(!closed.isReady());
     loop.runUntilIdle();
     CHECK(closed.isReady());
-    r = closed.join();
+    r = uvco::join(closed);
     CHECK(!r && r.error() == uvco::Errc::aborted);
 }
 
@@ -172,7 +172,7 @@ TEST_CASE("FsEvent filename allocation failure maps ENOMEM and other projection 
     inject("pending-exception");
     CHECK(pending.isReady());
     caught = false;
-    try { static_cast<void>(pending.join()); }
+    try { static_cast<void>(uvco::join(pending)); }
     catch (std::runtime_error const&) { caught = true; }
     CHECK(caught);
 }

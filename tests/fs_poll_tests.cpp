@@ -78,7 +78,7 @@ TEST_CASE("FsPoll cancel timeout stop restart and close preserve waiter lifetime
     std::thread cancel{[&pending] { pending.requestStop(); }};
     cancel.join();
     while (!pending.isReady()) pump(loop);
-    r = pending.join();
+    r = uvco::join(pending);
     CHECK(!r && r.error() == uvco::Errc::canceled && watcher->isActive());
     auto restarted = co2::spawn(loop, rawNext(*watcher));
     pump(loop);
@@ -86,7 +86,7 @@ TEST_CASE("FsPoll cancel timeout stop restart and close preserve waiter lifetime
     CHECK(watcher->setInterval(20ms));
     CHECK(!restarted.isReady());
     while (!restarted.isReady()) pump(loop);
-    r = restarted.join();
+    r = uvco::join(restarted);
     CHECK(!r && r.error() == uvco::Errc::aborted);
     auto stopped = co2::spawn(loop, rawNext(*watcher));
     pump(loop);
@@ -94,7 +94,7 @@ TEST_CASE("FsPoll cancel timeout stop restart and close preserve waiter lifetime
     CHECK(!stopped.isReady());
     loop.runUntilIdle();
     CHECK(stopped.isReady());
-    r = stopped.join();
+    r = uvco::join(stopped);
     CHECK(!r && r.error() == uvco::Errc::aborted);
     r = uvco::run(loop, next(loop, *watcher));
     CHECK(!r && r.error() == uvco::Errc::invalid_argument);
@@ -105,7 +105,7 @@ TEST_CASE("FsPoll cancel timeout stop restart and close preserve waiter lifetime
     CHECK(!closed.isReady());
     loop.runUntilIdle();
     CHECK(closed.isReady());
-    r = closed.join();
+    r = uvco::join(closed);
     CHECK(!r && r.error() == uvco::Errc::aborted);
 }
 
@@ -130,7 +130,7 @@ TEST_CASE("FsPoll next lease survives close and owner outlives Loop safely") {
     CHECK(!pending.isReady());
     loop.reset();
     CHECK(pending.isReady());
-    auto r = pending.join();
+    auto r = uvco::join(pending);
     CHECK(!r && r.error() == uvco::Errc::aborted);
     static_cast<void>(watcher->close());
 }

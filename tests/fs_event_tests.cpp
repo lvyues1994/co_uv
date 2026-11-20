@@ -53,7 +53,7 @@ TEST_CASE("FsEvent cancellation leaves watch running and explicit stop aborts la
     std::thread cancel{[&pending] { pending.requestStop(); }};
     cancel.join();
     while (!pending.isReady()) pump(loop);
-    auto result = pending.join();
+    auto result = uvco::join(pending);
     CHECK(!result && result.error() == uvco::Errc::canceled);
     CHECK(watcher->isActive());
     files.write("quiet", "more", true);
@@ -68,7 +68,7 @@ TEST_CASE("FsEvent cancellation leaves watch running and explicit stop aborts la
     CHECK(!stopped.isReady());
     loop.runUntilIdle();
     CHECK(stopped.isReady());
-    result = stopped.join();
+    result = uvco::join(stopped);
     CHECK(!result && result.error() == uvco::Errc::aborted);
     result = uvco::run(loop, next(loop, *watcher));
     CHECK(!result && result.error() == uvco::Errc::invalid_argument);
@@ -97,7 +97,7 @@ TEST_CASE("FsEvent close leases and Loop teardown retain blocks safely") {
     CHECK(!pending.isReady());
     loop.reset();
     CHECK(pending.isReady());
-    auto r = pending.join();
+    auto r = uvco::join(pending);
     CHECK(!r && r.error() == uvco::Errc::aborted);
     static_cast<void>(watcher->close());
 }

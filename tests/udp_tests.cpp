@@ -341,7 +341,7 @@ TEST_CASE("~Loop ends a pending recv with aborted") {
     CHECK(not handle.isReady());
     loop.reset();
     CHECK(handle.isReady());
-    Result<Datagram> const d = handle.join();
+    Result<Datagram> const d = uvco::join(handle);
     CHECK(not d && d.error() == Errc::aborted);
     CHECK(rx.isOpen()); // 孤儿：析构时直接释放
 }
@@ -359,7 +359,7 @@ TEST_CASE("Udp: destroying the socket right after a delivery (deferred stop stil
         // 跑到 recv 完成为止，但不多跑：推迟的停止任务可能还在队列里。
         while (not handle.isReady())
             static_cast<void>(uv_run(loop.raw(), UV_RUN_ONCE));
-        CHECK(text(buf, handle.join()) == msg);
+        CHECK(text(buf, uvco::join(handle)) == msg);
     } // rx 在这里析构；控制块等推迟任务执行完才释放（ASan 检查）
     uvco::drain(loop);
 }

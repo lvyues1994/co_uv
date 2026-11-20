@@ -33,7 +33,7 @@ namespace {auto yielding(uvco::Loop& loop) CO2_BEG(co2::Task<uvco::Result<void>>
 TEST_CASE("yieldNextTurn pre-cancel and Loop teardown close both handles"){
  {uvco::Loop loop;co2::stop_source stop;stop.request_stop();auto r=uvco::run(loop,yielding(loop),stop.get_token());CHECK(!r);CHECK(r.error()==uvco::Errc::canceled);}
  auto loop=std::unique_ptr<uvco::Loop>{new uvco::Loop};auto h=co2::spawn(*loop,yielding(*loop));uv_run(loop->raw(),UV_RUN_NOWAIT);loop.reset();
- CHECK(h.isReady());auto r=h.join();CHECK(!r);CHECK(r.error()==uvco::Errc::aborted);
+ CHECK(h.isReady());auto r=uvco::join(h);CHECK(!r);CHECK(r.error()==uvco::Errc::aborted);
 }
 UVCO_TEST_MAIN
 

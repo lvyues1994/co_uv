@@ -108,7 +108,7 @@ TEST_CASE("FsPoll callback completion wins late cancel and a waiting callback co
     pending.requestStop();
     inject(0, 80);
     CHECK(pending.isReady());
-    auto r = pending.join();
+    auto r = uvco::join(pending);
     CHECK(r && r->prev.st_size == 80 && r->curr.st_size == 81);
 }
 UVCO_TEST_MAIN

@@ -431,7 +431,8 @@ TEST_CASE("fs: ~Loop drives an in-flight request to completion (no abort for req
     loop.reset();
     CHECK(resumed);
     CHECK(handle.isReady());
-    CHECK(handle.join());
+    auto const r = uvco::join(handle);
+    CHECK(r);
 }
 
 auto closeStopped(fs::CloseOp& op)

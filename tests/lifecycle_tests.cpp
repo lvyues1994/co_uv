@@ -95,7 +95,7 @@ TEST_CASE("drain() runs a spawned task to completion") {
     auto handle = co2::spawn(loop, sleepFor(loop, 10ms));
     uvco::drain(loop);
     CHECK(handle.isReady());
-    CHECK(handle.join() == 1);
+    CHECK(uvco::join(handle) == 1);
 }
 
 TEST_CASE("KeepAlive released on another thread keeps drain() waiting for the post") {
@@ -169,7 +169,7 @@ TEST_CASE("~Loop ends a pending tick with aborted") {
     CHECK(not handle.isReady());
     loop.reset();
     CHECK(handle.isReady());
-    Result<std::uint64_t> const r = handle.join();
+    Result<std::uint64_t> const r = uvco::join(handle);
     CHECK(not r && r.error() == Errc::aborted);
 }
 
@@ -183,7 +183,7 @@ TEST_CASE("~Loop also closes handles opened by coroutines it resumes") {
     CHECK(stage == 0);
     loop.reset();
     CHECK(stage == 2);
-    CHECK(handle.join() == 2);
+    CHECK(uvco::join(handle) == 2);
 }
 
 TEST_CASE("~Loop aborts a pending accept and closes an open listener") {
@@ -195,7 +195,7 @@ TEST_CASE("~Loop aborts a pending accept and closes an open listener") {
     static_cast<void>(uv_run(loop->raw(), UV_RUN_NOWAIT));
     loop.reset();
     CHECK(handle.isReady());
-    CHECK(handle.join() == Errc::aborted);
+    CHECK(uvco::join(handle) == Errc::aborted);
     CHECK(server.isOpen());
 }
 
@@ -264,6 +264,6 @@ TEST_CASE("regression: Loop destruction completes frame-local Sleep") {
  auto h=co2::spawn(*loop,teardownNap(*loop));uv_run(loop->raw(),UV_RUN_NOWAIT);
  loop.reset();
  if(not h.isReady()) std::_Exit(91); // old implementation never completes; avoid destructor contract abort
- auto r=h.join();CHECK(not r && r.error()==Errc::aborted);
+ auto r=uvco::join(h);CHECK(not r && r.error()==Errc::aborted);
 }
 UVCO_TEST_MAIN

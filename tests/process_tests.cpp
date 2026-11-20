@@ -106,14 +106,14 @@ TEST_CASE("process explicit close aborts wait without killing") {
  { auto closing=p->close(); }
  CHECK(::kill(pid,0)==0); CHECK(::kill(pid,SIGKILL)==0);
  uvco::drain(loop); CHECK(h.isReady());
- auto r=h.join(); CHECK(not r && r.error()==uvco::Errc::aborted);
+ auto r=uvco::join(h); CHECK(not r && r.error()==uvco::Errc::aborted);
  int status=0; CHECK(::waitpid(pid,&status,WNOHANG)==-1 && errno==ECHILD);
 }
 TEST_CASE("process loop destruction aborts wait but reaps child before returning") {
  auto loop=std::unique_ptr<uvco::Loop>{new uvco::Loop};
  auto o=sleeper();o.args={"sleep","0.03"};auto p=uvco::spawn(*loop,o);CHECK(p);auto pid=p->pid();
  auto h=co2::spawn(*loop,waitFor(*p));uv_run(loop->raw(),UV_RUN_NOWAIT);
- loop.reset();CHECK(h.isReady());auto r=h.join();
+ loop.reset();CHECK(h.isReady());auto r=uvco::join(h);
  CHECK(not r && r.error()==uvco::Errc::aborted);
  int status=0;CHECK(::waitpid(pid,&status,WNOHANG)==-1 && errno==ECHILD);
 }
