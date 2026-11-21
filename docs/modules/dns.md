@@ -24,7 +24,7 @@
 ## 语义
 
 - **取消**：getaddrinfo/getnameinfo 以回调入口检查 stop_token 为线性化点——此时已取消则释放并丢弃结果；之后的取消不推翻完成。
-- **缓存**：关闭时行为等于每次查询。开启后相同查询 single-flight，最后一个订阅者离开即取消，没有 cache-fill grace。
+- **缓存**：关闭时行为等于每次查询。开启后相同查询 single-flight，最后一个订阅者离开即取消，没有 cache-fill grace。`resolve()` 构造的 awaiter 在 `subscribe()`（即实际等待）时刷新 epoch，因此中间的 `invalidate()` 不会把结果写入或命中旧代缓存。
 - **关闭**：Resolver 用 resident / native async 保活，而不是外部 KeepAlive。`close` / `~Loop` 必须等待 producer 最终完成。
 - **HE**：交错 IPv6/IPv4，有限并发与节奏；固定最多 64 个 worker。双族失败会保留可重试错误。成功返回已连接的 `Tcp`。
 

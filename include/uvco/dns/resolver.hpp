@@ -114,7 +114,7 @@ class ResolverBlock final : public HandleBlock {
         for (auto &f : flights_)
             f->joinable = false; // also safe across epoch wrap
     }
-    bool subscribe(DnsSubscriber &node, DnsKey const &key, co2::coroutine_handle<> waiter,
+    bool subscribe(DnsSubscriber &node, DnsKey &key, co2::coroutine_handle<> waiter,
                    co2::stop_token token) {
         UVCO_CONTRACT_CHECK(loop().isLoopThread());
         node.owner = this;
@@ -127,6 +127,9 @@ class ResolverBlock final : public HandleBlock {
             return false;
         }
         try {
+            // Refresh at await/subscribe time so invalidate() between resolve()
+            // construction and CO2_AWAIT uses the current generation.
+            key.epoch = epoch_;
             if (options_.enabled) {
                 auto now = clock_();
                 if (stopping_) {

@@ -101,4 +101,27 @@ TEST_CASE("resolver byte budget skips oversized entries and subscriber budget re
  CHECK(cb.finished);CHECK(uvco::detail::co2compat::TaskAccess::takeResult(second).error()==uvco::Errc::busy);
  loop.runUntilIdle();CHECK(ca.finished);CHECK(uvco::detail::co2compat::TaskAccess::takeResult(first));
 }
+namespace {
+auto awaitResolve(uvco::detail::ResolveAwaiter aw)
+ CO2_BEG(co2::Task<uvco::Result<uvco::AddressList>>, (aw), uvco::Result<uvco::AddressList> r;) {
+ CO2_AWAIT_SET(r, aw);
+ CO2_RETURN(std::move(r));
+} CO2_END
+} // namespace
+TEST_CASE("delayed ResolveAwaiter refreshes epoch after invalidate") {
+ uvco::Loop loop;
+ uvco::DnsCacheOptions options;
+ options.enabled = true;
+ auto counts = std::make_shared<Counts>();
+ uvco::DnsResolver resolver{loop, options, provider(counts)};
+ addrinfo hints{};
+ hints.ai_family = AF_INET;
+ hints.ai_flags = AI_NUMERICHOST;
+ hints.ai_socktype = SOCK_STREAM;
+ auto delayed = resolver.resolve("127.0.0.1", "80", hints);
+ resolver.invalidate(); // invalidate BETWEEN resolve() construction and CO2_AWAIT
+ auto res = uvco::run(loop, awaitResolve(std::move(delayed)));
+ CHECK(res);
+ CHECK(resolver.cacheSize() == 1);
+}
 UVCO_TEST_MAIN
