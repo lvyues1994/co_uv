@@ -4,6 +4,9 @@
 
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
+### Changed
+- 文档：KCP 把 IPv4 与 IPv4 映射的 IPv6 视为不同对端；需要单一身份时由应用绑定 IPv4 或自行规范化地址。
+
 ### Added
 - `TtyBlock::mode()`：返回最近一次成功 `setMode` / 关闭恢复后的模式。
 - `KcpSessionStats::pendingSendBytes`：尚未交给核心的待发送载荷字节数。

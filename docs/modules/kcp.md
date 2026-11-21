@@ -21,7 +21,7 @@
 | `KcpEndpoint::create(loop, bind, options = {})` | 共享 UDP 端点。`KcpEndpointOptions` 含 mtu、packetLimit、sessionLimit、是否 accept、候选限制与 TTL。 |
 | `KcpEndpoint::{localAddress, sessionCount, candidateCount, acceptPeer, openSession, openStream, abort}` | `localAddress` 在内部 UDP 已关闭（收包错误或 `abort` 之后）返回 `bad_descriptor`。`abort` 停止收发泵并关闭底层 UDP，句柄仍保持打开直到 `close()`。 |
 | `KcpSession()` / `KcpStream()` / `KcpEndpoint()` | 空句柄（`isOpen()` 为 false），可作为帧局部变量的初值。收发、`acceptPeer()`、`openSession` / `openStream` 返回 `Errc::bad_descriptor`；计数与 `stats()` 为 0；`abort()` 无效果。有挂起操作时移动赋值仍是契约违规。 |
-| `openSession(peer, conv, options)` / `openStream(...)` | 主动打开。stream API 会把 `core.stream=true`。同一 peer+conv 不能重复打开（`EADDRINUSE`）。 |
+| `openSession(peer, conv, options)` / `openStream(...)` | 主动打开。stream API 会把 `core.stream=true`。同一 peer+conv 不能重复打开（`EADDRINUSE`）。IPv4 与 IPv4 映射的 IPv6（`::ffff:a.b.c.d`）视为不同对端。 |
 | `acceptPeer()` | `Result<KcpIncoming>`。仅当 `options.accept==true`。主动拉取未知 conv 的首包。 |
 | `openSession(incoming, options)` / `openStream(incoming, …)` | 把 candidate 升级为会话，并把首包喂进核心。incoming 只能用一次，且须属于该 endpoint、未过期。 |
 | `KcpSession::{sendMessage, recvMessage, drain, stats, abort}` | 消息模式。`KcpMessage` 即 `vector<char>`。`sendMessage` 按值：左值先拷贝。超过 `messageLimit` 时返回 `EMSGSIZE` 且不保留载荷。`stats().pendingSendBytes` 是尚未交给核心的待发送字节数。 |
@@ -44,6 +44,7 @@ C 适配翻译单元在包含 vendor `ikcp.c` 前把 `IOFFSETOF` 重定义为标
 ## 限制
 
 - 默认 OFF。无握手、认证、加密、FIN。conv 不是身份证明。
+- 会话键是 `(地址族 + 地址 + 端口 + IPv6 scope, conv)`。IPv4 与 IPv4 映射的 IPv6 不会被统一成同一种地址，因此同一个对端用这两种写法可以各注册一个会话。若需要单一身份，请只绑定 IPv4，或在应用层自行规范化地址后再交给 uvco。
 - vendor 部分 OOM 不可恢复。接收窗等参数有校验范围（例如接收窗 ≥ 128 且 ≤ 65535）。
 - 本机 loopback 无丢包时 KCP 不会比 TCP 更快（多一层 UDP+算法）。弱网相对 TCP 的 30%–40% 主张尚未在同条件 `tc netem` 对照中验证。
 - 跨平台实机验证不足。

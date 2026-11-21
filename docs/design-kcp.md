@@ -252,7 +252,7 @@ close 是本地立即停止，不发 FIN、不可靠通知对端；要尽力发�
 
 ## 8. 多 conv 的共享 endpoint 与显式接入
 
-键为 `(normalized peer address+port+IPv6 scope, conv)`，不是单独 conv；每 endpoint 只有一个 recv pump。
+键为 `(地址族 + 地址 + 端口 + IPv6 scope, conv)`，不是单独 conv；每 endpoint 只有一个 recv pump。比较时先看地址族，因此 IPv4 与 IPv4 映射的 IPv6（`::ffff:a.b.c.d`）是不同对端，不会自动归一。若需要单一身份，请只绑定 IPv4，或在应用层自行规范化地址。
 不开放 NAT 重绑定/迁移；陌生地址+相同 conv 不接管旧会话。conv 不提供身份、加密、握手或防重放。
 
 ```cpp
