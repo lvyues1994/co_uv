@@ -1,4 +1,5 @@
 #include <new>
+#include <tuple>
 #include "test.hpp"
 #include "uvco/uvco.hpp"
 namespace {int mode=0;bool failAllocation=false;}
@@ -35,6 +36,35 @@ auto waitEvent(uvco::Event& ev) CO2_BEG(co2::Task<uvco::Result<void>>, (ev), uvc
  CO2_AWAIT_SET(r, ev.wait());
  CO2_RETURN(r);
 } CO2_END
+auto acceptTask(uvco::Tcp& server) CO2_BEG(co2::Task<uvco::Result<uvco::Tcp>>, (server), uvco::Result<uvco::Tcp> c;) {
+ CO2_AWAIT_SET(c, server.accept());
+ CO2_RETURN(std::move(c));
+} CO2_END
+auto connectTask(uvco::Tcp& client, uvco::SocketAddress addr) CO2_BEG(co2::Task<uvco::Result<void>>, (client, addr), uvco::Result<void> r;) {
+ CO2_AWAIT_SET(r, client.connect(addr));
+ CO2_RETURN(r);
+} CO2_END
+auto acceptNewPeerFail(uvco::Loop& loop)
+ CO2_BEG(co2::Task<>, (loop), uvco::Tcp server{loop}; uvco::Tcp client1{loop}; uvco::Tcp client2{loop};
+         uvco::SocketAddress addr; std::tuple<uvco::Result<uvco::Tcp>, uvco::Result<void>> r1;
+         std::tuple<uvco::Result<uvco::Tcp>, uvco::Result<void>> r2;) {
+ CHECK(server.bind(*uvco::SocketAddress::ipv4("127.0.0.1", 0)));
+ CHECK(server.listen());
+ addr = *server.localAddress();
+ mode = 1; // fail uv_tcp_init inside newPeer() during onConnection
+ CO2_AWAIT_SET(r1, co2::whenAll(acceptTask(server), connectTask(client1, addr)));
+ mode = 0;
+ CHECK(not std::get<0>(r1));
+ CHECK(std::get<0>(r1).error() == static_cast<uvco::Errc>(UV_EMFILE));
+ // Subsequent accept must still work cleanly (acceptSlot_ intact).
+ CO2_AWAIT_SET(r2, co2::whenAll(acceptTask(server), connectTask(client2, addr)));
+ CHECK(std::get<0>(r2));
+ CHECK(std::get<1>(r2));
+ CO2_AWAIT(std::get<0>(r2)->close());
+ CO2_AWAIT(client1.close());
+ CO2_AWAIT(client2.close());
+ CO2_AWAIT(server.close());
+} CO2_END
 } // namespace
 
 TEST_CASE("WaitQueue enqueue OOM leaves no dangling node") {
@@ -52,5 +82,10 @@ TEST_CASE("WaitQueue enqueue OOM leaves no dangling node") {
  // Queue must still be empty and usable: a later wait completes after set().
  ev.set();
  CHECK(uvco::run(loop, waitEvent(ev)));
+}
+
+TEST_CASE("accept recovers cleanly when newPeer init fails inside onConnection") {
+ uvco::Loop loop;
+ uvco::run(loop, acceptNewPeerFail(loop));
 }
 UVCO_TEST_MAIN

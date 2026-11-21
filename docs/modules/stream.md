@@ -63,6 +63,7 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 
 ## 内部要点
 
+- `accept` 的 `newPeer()` 不抛异常：分配或 `uv_*_init` 失败时把错误交给本次 `accept`，监听器仍可继续接受后续连接。
 - 零用户态 payload 拷贝：缓冲区直接交给 libuv。内核拷贝无法避免。
 - `WriteAwaiter` ≤ 64 字节；`try_write` 成功的右值等待 0 次堆分配。未写完才为原生 Req 分配，并把 `CancelHook` 放在 pending Req 上。
 - BufferedReader 把数据直接读进 string 尾部，异常/取消回滚。

@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <new>
 
 #include <chrono>
 #include <utility>
@@ -50,7 +51,13 @@ class TcpBlock final : public StreamBlock {
 
   protected:
     uv_handle_t* uvHandle() noexcept override { return reinterpret_cast<uv_handle_t*>(&tcp_); }
-    StreamBlock* newPeer() override { return new TcpBlock{loop()}; }
+    Result<StreamBlock*> newPeer() noexcept override {
+        std::unique_ptr<TcpBlock> block{new (std::nothrow) TcpBlock{loop(), false}};
+        if (not block) return Errc::no_memory;
+        int const status = block->init();
+        if (status < 0) return static_cast<Errc>(status);
+        return static_cast<StreamBlock*>(block.release());
+    }
 
   private:
     uv_tcp_t tcp_{};

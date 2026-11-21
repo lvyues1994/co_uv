@@ -94,7 +94,10 @@ class TtyBlock final : public StreamBlock {
     }
   private:
     uv_handle_t* uvHandle() noexcept override { return reinterpret_cast<uv_handle_t*>(&tty_); }
-    StreamBlock* newPeer() override { UVCO_CONTRACT_FAIL("TTY has no accept peers"); }
+    Result<StreamBlock*> newPeer() noexcept override {
+        UVCO_CONTRACT_FAIL("TTY has no accept peers");
+        return Errc::not_supported;
+    }
     void restoreForClose() noexcept {
         if (closing() || mode_ == TtyMode::Normal) return;
         // Unlike explicit setMode, teardown can own a pending read. Stop native

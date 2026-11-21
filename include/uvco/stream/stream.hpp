@@ -163,7 +163,8 @@ class StreamBlock : public HandleBlock {
     ~StreamBlock() override = default;
 
     // 新建一个同类型、已 init、未连接的控制块，作为 uv_accept 的目标。
-    virtual StreamBlock* newPeer() = 0;
+    // 必须 noexcept：onConnection 与 tryAccept 都在 libuv 回调或已占用 acceptSlot_ 的路径上。
+    virtual Result<StreamBlock*> newPeer() noexcept = 0;
 
     void abortPending() noexcept override {
         // uv_close 已经停止读和监听。
@@ -227,8 +228,12 @@ class StreamBlock : public HandleBlock {
     }
 
     // 0：accepted_ 已就绪；UV_EAGAIN：没有待接受的连接；其他：错误。
-    int tryAccept() {
-        if (peer_ == nullptr) peer_ = newPeer(); // 留到下一次 accept 复用
+    int tryAccept() noexcept {
+        if (peer_ == nullptr) {
+            Result<StreamBlock*> peer = newPeer();
+            if (not peer) return static_cast<int>(peer.error());
+            peer_ = *peer; // 留到下一次 accept 复用
+        }
         int const status = uv_accept(stream(), peer_->stream());
         if (status == 0) accepted_ = std::exchange(peer_, nullptr);
         return status;

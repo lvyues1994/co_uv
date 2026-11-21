@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
+#include <new>
 #include <string>
 #include <utility>
 
@@ -32,17 +34,29 @@ namespace detail {
 
 class PipeBlock final : public StreamBlock {
   public:
-    explicit PipeBlock(Loop& loop) : StreamBlock{loop} {
-        int const status = uv_pipe_init(loop.raw(), &pipe_, 0);
-        UVCO_CONTRACT_CHECK(status == 0);
-        bindHandle();
+    explicit PipeBlock(Loop& loop, bool initialize = true) : StreamBlock{loop} {
+        if (initialize) {
+            int const status = init();
+            UVCO_CONTRACT_CHECK(status == 0);
+        }
+    }
+    int init() noexcept {
+        int const status = uv_pipe_init(loop().raw(), &pipe_, 0);
+        if (status == 0) bindHandle();
+        return status;
     }
 
     uv_pipe_t* pipe() noexcept { return &pipe_; }
 
   protected:
     uv_handle_t* uvHandle() noexcept override { return reinterpret_cast<uv_handle_t*>(&pipe_); }
-    StreamBlock* newPeer() override { return new PipeBlock{loop()}; }
+    Result<StreamBlock*> newPeer() noexcept override {
+        std::unique_ptr<PipeBlock> block{new (std::nothrow) PipeBlock{loop(), false}};
+        if (not block) return Errc::no_memory;
+        int const status = block->init();
+        if (status < 0) return static_cast<Errc>(status);
+        return static_cast<StreamBlock*>(block.release());
+    }
 
   private:
     uv_pipe_t pipe_{};
