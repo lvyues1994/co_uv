@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <exception>
 #include <chrono>
 #include <memory>
 #include <stdexcept>
@@ -1211,7 +1212,6 @@ auto channelExceptionSafety(uvco::Loop& loop)
             uvco::detail::RunCompletion rxDone{loop};
             uvco::detail::RunCompletion txDone{loop};
             uvco::detail::RunCompletion txDone2{loop};
-            uvco::detail::RunCompletion txDone3{loop};
             uvco::detail::RunCompletion txDone4{loop};
             bool threw;) {
     // 1. sendNow throws while a receiver is queued: the receiver must stay queued.
@@ -1294,31 +1294,8 @@ auto channelExceptionSafety(uvco::Loop& loop)
         CHECK(second && second->value == 2);
     }
 
-    // 4. Result construction succeeds, admitting the sender throws. The receive
-    // still completes with the front value; the sender stays queued and keeps
-    // its payload (the move into the temporary throws before stealing).
-    CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
-    tx = sendThrowing(ch1, 2);
-    uvco::detail::co2compat::TaskAccess::start(tx, txDone3.handle(), {});
-    CHECK(not txDone3.finished);
-    ThrowOnCopyOrMove::throwOn(2, 2);
-    {
-        auto first = ch1.tryRecv();
-        CHECK(first && first->value == 1);
-    }
-    ThrowOnCopyOrMove::resetMoves();
-    CHECK(not txDone3.finished);
-    CHECK(ch1.size() == 0U);
-    {
-        auto second = ch1.tryRecv();
-        CHECK(second && second->value == 2);
-    }
-    CO2_AWAIT(co2::scheduleOn(loop));
-    CHECK(txDone3.finished);
-    {
-        auto sr = uvco::detail::co2compat::TaskAccess::takeResult(tx);
-        CHECK(sr);
-    }
+    // 4. Admission-throw delivery is covered by the value-keyed tests below,
+    // which do not depend on move counts or copy elision.
 
     // 5. A throw around the third move (Result already holds the front value,
     // sender admission is in progress or done) must not lose the admitted
@@ -1398,76 +1375,131 @@ TEST_CASE("Channel supports move-only values that are not move-assignable") {
     static_cast<void>(ch.close());
 }
 
-auto channelAdmissionKeepsLiveSender(uvco::Loop& loop)
-    CO2_BEG(co2::Task<>, (loop), uvco::Channel<ThrowOnCopyOrMove> ch{loop, 1};
-            co2::Task<uvco::Result<void>> tx;
-            uvco::detail::RunCompletion txDone{loop};) {
-    // Admission: Result takes the front (move 1), then push_back of the queued
-    // sender throws (move 3). A restore move would be move 4 and also throw.
-    // The receive of 1 still succeeds, and sender 2 stays queued with a live T.
-    CHECK(ch.trySend(ThrowOnCopyOrMove{1}));
-    tx = sendThrowing(ch, 2);
-    uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
-    CHECK(not txDone.finished);
-    ThrowOnCopyOrMove::throwOn(3, 4);
-    {
-        auto first = ch.tryRecv();
-        CHECK(first && first->value == 1);
+
+// Throw when moving a specific payload value. Arm just before the receive so
+// construction/enqueue moves of the same value are not counted. Mutating the
+// source before the throw covers the case where a retried send would deliver
+// a changed payload.
+struct StageThrow {
+    int value = 0;
+    static int throwOnValue;
+    static bool threw;
+    static void arm(int const v) noexcept {
+        throwOnValue = v;
+        threw = false;
     }
-    ThrowOnCopyOrMove::resetMoves();
-    CHECK(not txDone.finished);
-    {
-        auto second = ch.tryRecv();
-        CHECK(second && second->value == 2);
+    static void disarm() noexcept { throwOnValue = 0; }
+    explicit StageThrow(int const v) noexcept : value{v} {}
+    StageThrow(StageThrow&& other) {
+        if (throwOnValue != 0 && other.value == throwOnValue) {
+            other.value = -1;
+            threw = true;
+            throw std::runtime_error{"admission move failed"};
+        }
+        value = other.value;
+        other.value = -1;
     }
-    CO2_AWAIT(co2::scheduleOn(loop));
-    CHECK(txDone.finished);
-    CHECK(uvco::detail::co2compat::TaskAccess::takeResult(tx));
+    StageThrow(StageThrow const&) = delete;
+    StageThrow& operator=(StageThrow&&) = delete;
+    StageThrow& operator=(StageThrow const&) = delete;
+};
+int StageThrow::throwOnValue = 0;
+bool StageThrow::threw = false;
+
+auto sendStage(uvco::Channel<StageThrow>& ch, int value)
+    CO2_BEG(co2::Task<uvco::Result<void>>, (ch, value), uvco::Result<void> r;) {
+    CO2_AWAIT_SET(r, ch.send(StageThrow{value}));
+    CO2_RETURN(r);
 }
 CO2_END
 
-TEST_CASE("Channel: failed admission leaves a live queued sender") {
-    uvco::Loop loop;
-    uvco::run(loop, channelAdmissionKeepsLiveSender(loop));
-}
-
-auto channelFifoAfterFailedAdmission(uvco::Loop& loop)
-    CO2_BEG(co2::Task<>, (loop), uvco::Channel<ThrowOnCopyOrMove> ch{loop, 1};
+auto channelAdmissionRethrowsAndSkipsMutatedPayload(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<StageThrow> ch{loop, 1};
             co2::Task<uvco::Result<void>> tx;
             uvco::detail::RunCompletion txDone{loop};
-            uvco::Result<void> jumped{uvco::Errc::again};) {
-    CHECK(ch.trySend(ThrowOnCopyOrMove{1}));
-    tx = sendThrowing(ch, 2);
+            bool senderThrew = false;) {
+    CHECK(sizeof(uvco::Channel<int>::SendAwaiter) <= CO2_AWAIT_STORAGE_SIZE);
+    CHECK(ch.trySend(StageThrow{1}));
+    tx = sendStage(ch, 2);
     uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
     CHECK(not txDone.finished);
-    ThrowOnCopyOrMove::throwOn(2, 2);
+    StageThrow::arm(2);
     {
         auto first = ch.tryRecv();
         CHECK(first && first->value == 1);
     }
-    ThrowOnCopyOrMove::resetMoves();
-    CHECK(not txDone.finished);
+    StageThrow::disarm();
+    CHECK(StageThrow::threw);
     CHECK(ch.size() == 0U);
-    jumped = ch.trySend(ThrowOnCopyOrMove{3});
+    {
+        auto second = ch.tryRecv();
+        CHECK(not second && second.error() == uvco::Errc::again);
+    }
+    CHECK(not txDone.finished);
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone.finished);
+    try {
+        static_cast<void>(uvco::detail::co2compat::TaskAccess::takeResult(tx));
+    } catch (std::runtime_error const&) {
+        senderThrew = true;
+    }
+    CHECK(senderThrew);
+    ch.close();
+}
+CO2_END
+
+TEST_CASE("Channel: failed admission rethrows in send and does not deliver a mutated value") {
+    uvco::Loop loop;
+    uvco::run(loop, channelAdmissionRethrowsAndSkipsMutatedPayload(loop));
+}
+
+auto channelAdmitNextSenderAfterFailedAdmission(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<StageThrow> ch{loop, 1};
+            co2::Task<uvco::Result<void>> tx2;
+            co2::Task<uvco::Result<void>> tx3;
+            uvco::detail::RunCompletion done2{loop};
+            uvco::detail::RunCompletion done3{loop};
+            bool sender2Threw = false;
+            uvco::Result<void> jumped{uvco::Errc::again};) {
+    CHECK(ch.trySend(StageThrow{1}));
+    tx2 = sendStage(ch, 2);
+    tx3 = sendStage(ch, 3);
+    uvco::detail::co2compat::TaskAccess::start(tx2, done2.handle(), {});
+    uvco::detail::co2compat::TaskAccess::start(tx3, done3.handle(), {});
+    CHECK(not done2.finished);
+    CHECK(not done3.finished);
+    StageThrow::arm(2);
+    {
+        auto first = ch.tryRecv();
+        CHECK(first && first->value == 1);
+    }
+    StageThrow::disarm();
+    CHECK(StageThrow::threw);
+    // 3 must have been admitted into the freed slot; a new send cannot overtake it.
+    CHECK(ch.size() == 1U);
+    jumped = ch.trySend(StageThrow{4});
     CHECK(not jumped && jumped.error() == uvco::Errc::again);
     {
         auto second = ch.tryRecv();
-        CHECK(second && second->value == 2);
+        CHECK(second && second->value == 3);
     }
     CO2_AWAIT(co2::scheduleOn(loop));
-    CHECK(txDone.finished);
-    CHECK(uvco::detail::co2compat::TaskAccess::takeResult(tx));
-    CHECK(ch.trySend(ThrowOnCopyOrMove{3}));
-    {
-        auto third = ch.tryRecv();
-        CHECK(third && third->value == 3);
+    CHECK(done2.finished);
+    CHECK(done3.finished);
+    try {
+        static_cast<void>(uvco::detail::co2compat::TaskAccess::takeResult(tx2));
+    } catch (std::runtime_error const&) {
+        sender2Threw = true;
     }
+    CHECK(sender2Threw);
+    CHECK(uvco::detail::co2compat::TaskAccess::takeResult(tx3));
+    ch.close();
 }
 CO2_END
 
-TEST_CASE("Channel: trySend does not overtake a queued sender") {
+TEST_CASE("Channel: after a failed admission the next queued sender fills the free slot") {
     uvco::Loop loop;
-    uvco::run(loop, channelFifoAfterFailedAdmission(loop));
+    uvco::run(loop, channelAdmitNextSenderAfterFailedAdmission(loop));
 }
 
 auto channelFourthMoveAtReturn(uvco::Loop& loop)

@@ -3,6 +3,7 @@
 #include "uvco/core/co2_compat.hpp"
 
 #include <cstddef>
+#include <exception>
 #include <deque>
 #include <limits>
 #include <new>
@@ -39,7 +40,9 @@
 //   - trySend / tryRecv：不挂起；无法立即完成时 UV_EAGAIN（trySend 失败时不移动实参）。
 //   - 异常：recvNow 先把队首（或会合时发送者的值）移动构造成 Result，成功后再出队
 //     或唤醒发送者。接纳挂起的发送者时只做 buffer_.push_back(std::move(sender.value))：
-//     deque 在尾部插入有强保证，失败则容器不变，发送者节点始终持有活的 T，留在队列中。
+//     deque 在尾部插入有强保证，失败则容器不变。接纳失败时把该发送者移出队列，
+//     在其 send() 恢复时重新抛出异常（exception_ptr 记在 Channel 上，避免加大 64
+//     字节 await 槽）；接收者仍得到自己的值，并继续按容量接纳后续发送者。
 //     立即发送路径要求发送队列为空，避免新发送者插队。T 只需可移动构造，不要求可赋值。
 //     会合路径上，若最后把已构造成功的 Result 再移动交给调用方时抛异常，发送者可能
 //     已被唤醒；仅当 std::is_nothrow_move_constructible<T> 时保证交付与确认同时成立。
@@ -128,8 +131,11 @@ template <class T> class Channel {
             return true;
         }
 
-        Result<void> await_resume() noexcept {
+        Result<void> await_resume() {
             node_.finish();
+            if (node_.status == admissionExceptionStatus) {
+                std::rethrow_exception(channel_->takeAdmissionException());
+            }
             return fromStatus(node_.status);
         }
 
@@ -190,6 +196,9 @@ template <class T> class Channel {
         }
     }
 
+    // libuv 状态为 0 或负数；正数仅用于把接纳异常交还给对应的 send()。
+    static constexpr int admissionExceptionStatus = 1;
+
     bool canSendNow() const noexcept {
         return senders_.empty() && (not receivers_.empty() || buffer_.size() < capacity_);
     }
@@ -205,6 +214,29 @@ template <class T> class Channel {
         buffer_.emplace_back(std::forward<U>(value));
     }
 
+    // 把已排队的发送者按 FIFO 补入缓冲，直到满员。某次移动抛异常时，将该发送者
+    // 移出队列并记下异常，供其 send() 重新抛出，然后继续接纳下一位。
+    void admitQueuedSenders() {
+        while (not senders_.empty() && buffer_.size() < capacity_) {
+            auto& sender = static_cast<SendNode&>(*senders_.front());
+            try {
+                // deque 在尾部插入有强保证：移动构造抛异常时容器不变。
+                buffer_.push_back(std::move(sender.value));
+                senders_.wakeFront(0);
+            } catch (...) {
+                admissionExceptions_.push_back(std::current_exception());
+                senders_.wakeFront(admissionExceptionStatus);
+            }
+        }
+    }
+
+    std::exception_ptr takeAdmissionException() {
+        UVCO_CONTRACT_CHECK(not admissionExceptions_.empty());
+        std::exception_ptr ep = std::move(admissionExceptions_.front());
+        admissionExceptions_.pop_front();
+        return ep;
+    }
+
     // 前置：缓冲非空或有挂起的发送者。先把交付值写入 out，再出队或唤醒发送者。
     void recvNow(Result<T>& out) {
         if (buffer_.empty()) {
@@ -212,21 +244,12 @@ template <class T> class Channel {
             auto& sender = static_cast<SendNode&>(*senders_.front());
             resetResult(out, std::move(sender.value));
             senders_.wakeFront(0);
+            admitQueuedSenders();
             return;
         }
         resetResult(out, std::move(buffer_.front()));
         buffer_.pop_front();
-        if (not senders_.empty() && buffer_.size() < capacity_) {
-            auto& sender = static_cast<SendNode&>(*senders_.front());
-            try {
-                // deque 在尾部插入有强保证：移动构造抛异常时容器不变，
-                // 源对象仍是活的 T（可能处于移后状态），无需析构+原地重建。
-                buffer_.push_back(std::move(sender.value));
-                senders_.wakeFront(0);
-            } catch (...) {
-                // 接收已经成功。接纳失败时发送者留在队列中，节点始终持有活的 T。
-            }
-        }
+        admitQueuedSenders();
     }
 
     Result<T> recvNow() {
@@ -238,9 +261,13 @@ template <class T> class Channel {
     detail::WaitQueue senders_;
     detail::WaitQueue receivers_;
     std::deque<T> buffer_;
+    std::deque<std::exception_ptr> admissionExceptions_;
     std::size_t capacity_;
     bool closed_ = false;
 };
+
+static_assert(sizeof(Channel<int>::SendAwaiter) <= CO2_AWAIT_STORAGE_SIZE,
+              "Channel::send awaiter must fit the 64-byte slot");
 
 template <class T> constexpr std::size_t Channel<T>::unbounded;
 

@@ -34,7 +34,7 @@
 - `BufferedReader` 的行扫描计数（测试内部接口）命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
 - `Result<T>` 的拷贝赋值通过复制构造重建值，临时对象再经 `const T&` 放回目标，避免在 `T(T&)` 被删除时选中已删除的构造函数。不再要求 `T` 可移动构造或可赋值。
-- Channel 接纳挂起的发送者时只把值 `push_back` 进 `std::deque`，不再析构后原地重建；插入失败时发送者节点始终持有活的 `T`。立即发送要求发送队列为空，避免新发送者插队。会合路径把值写入接收结果后再唤醒发送者；若最后把 `Result` 交给调用方时再抛异常，仅对可无抛移动构造的 `T` 保证交付与确认同时成立。
+- Channel 把排队发送者补入缓冲时若移动抛异常，将该发送者移出队列，并在其 `send()` 上重新抛出该异常；接收者仍得到自己的值，并继续按容量接纳后续发送者。插入仍只做 `push_back`，不再析构后原地重建。立即发送要求发送队列为空，避免插队。会合路径把值写入接收结果后再唤醒发送者；若最后把 `Result` 交给调用方时再抛异常，仅对可无抛移动构造的 `T` 保证交付与确认同时成立。
 - TTY 在内部 `uv_close` 路径（包括写取消）上会先恢复终端模式。libuv 1.50 自己也会在 close 时恢复 termios，因此回归测试检查的是 `TtyBlock` 记录的 mode，而不是只看 termios。
 - `BufferedReader::readLine` 记住已扫描位置，跨多次 `fill` 时不再从行首重扫。
 - `whenAny` 的 `maxOf` 只计算一次后缀最大值，20 路及以上的 `int` 分支在 Clang 下可以编译。
@@ -45,7 +45,7 @@
 - `connect` 在空的 `DnsResolver` 上返回 `bad_descriptor`，不再因检查 `loop()` 而中止进程。
 - 文件系统路径（含 `rename`/`copyfile` 的源和目标，以及 `openDir`、`mkstemp`/`mkdtemp` 模板）若含内嵌空字符，在提交给 libuv 之前返回 `invalid_argument`，避免 `c_str()` 截断后误改已有文件。`FsEvent`/`FsPoll` 原本已做同样检查。
 - `drain` / `Loop::runUntilIdle` 在进入 `uv_run` 前若发现已排队的 `post`/`schedule` 回调，会在 loop 线程上引用 `async_` 并再唤醒一次，避免同线程取消在 loop 已空闲后入队却被下一次 `drain` 丢掉。
-- Channel `recvNow` 先把队首移动构造成 `Result`，成功后再出队并接纳发送者；把结果交给调用方时再抛异常不会丢掉已接纳的发送。接纳发送者失败时，接收仍然成功，发送者留在队列中。回滚改用析构加原地移动构造，`Channel<T>` 与 `Result<T>` 的赋值都不再要求 `T` 可赋值。
+- Channel `recvNow` 先把队首移动构造成 `Result`，成功后再出队并接纳发送者；把结果交给调用方时再抛异常不会丢掉已接纳的发送。接纳发送者失败时，接收仍然成功，该次 `send()` 重新抛出异常。回滚改用析构加原地移动构造，`Channel<T>` 与 `Result<T>` 的赋值都不再要求 `T` 可赋值。
 - Channel `sendNow` / `recvNow` 在值的构造或移动抛异常时不再把已出队的等待者孤立；若把发送者的值补进缓冲后、取出队首时抛异常，会把该值移回发送者，避免丢元素。
 - Channel `recvNow` 在把发送者的值移回等待者时若再次抛异常，仍会 `pop_back()` 以保持 `size() <= capacity`；发送者留在队列中，其载荷可能丢失。
 - `WaitQueue::enqueue` 在把节点链入侵入式链表之前分配 `CancelHook`，避免分配失败时留下悬空节点或在退栈时触发契约检查。
