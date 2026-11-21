@@ -36,4 +36,19 @@ namespace {auto recover(uvco::BufferedReader<Source>& reader)
 TEST_CASE("BufferedReader cancellation retains partial bytes for retry"){
  uvco::Loop loop;Source source{"abcd",0,false,true};uvco::BufferedReader<Source> reader{source};CHECK(uvco::run(loop,recover(reader)));
 }
+auto longLine(uvco::BufferedReader<Source>& reader)
+ CO2_BEG(co2::Task<bool>,(reader),uvco::Result<std::string> r;) {
+ CO2_AWAIT_SET(r,reader.readLine(1024));
+ CO2_RETURN(r && *r==std::string(200,'a'));
+} CO2_END
+
+TEST_CASE("BufferedReader readLine scans only new bytes across many fills"){
+ uvco::Loop loop;Source source{std::string(200,'a')+"\n",0,false};
+ uvco::BufferedReader<Source> reader{source};
+ CHECK(uvco::run(loop,longLine(reader)));
+ // Source delivers 2 bytes per fill, so 101 fills (200 'a's and '\n'). A cursor
+ // examines about 201 bytes; rescanning from the line start examines ~10k.
+ CHECK(reader.lineScanBytes() <= 400);
+}
+
 UVCO_TEST_MAIN

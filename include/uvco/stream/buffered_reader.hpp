@@ -31,17 +31,23 @@ template<class Stream> class BufferedReader {
     // Delimiter excluded, CR is preserved; EOF returns the final unterminated
     // line, then eof. maxLength counts bytes excluding '\n'.
     auto readLine(std::size_t maxLength)
-        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(maxLength),Lease lease;Result<void> r;std::size_t end=0;) {
+        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(maxLength),Lease lease;Result<void> r;std::size_t end=0;std::size_t search=0;std::size_t shift=0;) {
         lease.acquire(*self);
+        search=self->offset_;
         for(;;){
-            end=self->data_.find('\n',self->offset_);
+            self->lineScanBytes_+=self->data_.size()-search;
+            end=self->data_.find('\n',search);
             if(end!=std::string::npos){
                 if(end-self->offset_>maxLength)CO2_RETURN(lease.finish(static_cast<Errc>(UV_ENOBUFS)));
                 CO2_RETURN(lease.finish(self->take(end-self->offset_,1)));
             }
             if(self->available()>maxLength)CO2_RETURN(lease.finish(static_cast<Errc>(UV_ENOBUFS)));
             if(self->eof_){if(self->available()==0)CO2_RETURN(lease.finish(Errc::eof));CO2_RETURN(lease.finish(self->take(self->available(),0)));}
+            // fill() 会先丢掉 [0, offset_)，搜索起点随之前移，避免从行首重扫。
+            shift=self->offset_;
+            search=self->data_.size();
             CO2_AWAIT_SET(r,self->fill());if(!r)CO2_RETURN(lease.finish(r.error()));
+            search=search>=shift?search-shift:0;
         }
     } CO2_END
     auto readToEnd(std::size_t maxBytes)
@@ -54,6 +60,8 @@ template<class Stream> class BufferedReader {
         }
     } CO2_END
     std::size_t bufferedBytes() const noexcept{return available();}
+    // 累计交给 data_.find 的字节数（每次从搜索起点到缓冲区末尾）。
+    std::size_t lineScanBytes() const noexcept{return lineScanBytes_;}
   private:
     std::size_t available() const noexcept{return data_.size()-offset_-pendingTail_;}
     Result<std::string> take(std::size_t n,std::size_t delimiter){
@@ -69,6 +77,6 @@ template<class Stream> class BufferedReader {
         tail.commit(*n);if(*n==0)self->eof_=true;
         CO2_RETURN(Result<void>{});
     } CO2_END
-    Stream* stream_;std::string data_;std::size_t offset_=0,pendingTail_=0;bool eof_=false,busy_=false;
+    Stream* stream_;std::string data_;std::size_t offset_=0,pendingTail_=0,lineScanBytes_=0;bool eof_=false,busy_=false;
 };
 } // namespace uvco
