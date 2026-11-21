@@ -76,6 +76,10 @@ class WaitQueue {
     void enqueue(WaitNode& node, co2::coroutine_handle<> const waiter, co2::stop_token token) {
         checkThread();
         UVCO_CONTRACT_CHECK(node.queue == nullptr);
+        // Allocate CancelHook before linking. A throwing new after the node is
+        // in the list would trip ~WaitNode's queue == nullptr contract (or leave
+        // a dangling pointer) and terminate during unwind.
+        if (token.stop_possible() && not node.cancel) node.cancel.reset(new CancelHook{});
         node.waiter = waiter;
         node.status = 0;
         node.queue = this;
@@ -87,7 +91,6 @@ class WaitQueue {
             head_ = &node;
         tail_ = &node;
         if (token.stop_possible()) {
-            if (not node.cancel) node.cancel.reset(new CancelHook{});
             node.cancel->arm(*loop_, std::move(token), &WaitQueue::onCancel, &node);
         }
     }

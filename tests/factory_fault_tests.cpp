@@ -24,4 +24,33 @@ TEST_CASE("Result factories preserve native init errors and map allocation failu
  failAllocation=true;CHECK(uvco::DnsResolver::create(loop).error()==uvco::Errc::no_memory);
  CHECK(uvco::Tcp::create(loop));CHECK(uvco::Udp::create(loop));CHECK(uvco::Timer::create(loop));CHECK(uvco::DnsResolver::create(loop));
 }
+
+namespace {
+auto waitEventOom(uvco::Event& ev) CO2_BEG(co2::Task<uvco::Result<void>>, (ev), uvco::Result<void> r;) {
+ failAllocation = true; // fails CancelHook allocation in WaitQueue::enqueue
+ CO2_AWAIT_SET(r, ev.wait());
+ CO2_RETURN(r);
+} CO2_END
+auto waitEvent(uvco::Event& ev) CO2_BEG(co2::Task<uvco::Result<void>>, (ev), uvco::Result<void> r;) {
+ CO2_AWAIT_SET(r, ev.wait());
+ CO2_RETURN(r);
+} CO2_END
+} // namespace
+
+TEST_CASE("WaitQueue enqueue OOM leaves no dangling node") {
+ uvco::Loop loop;
+ uvco::Event ev{loop};
+ co2::stop_source stop;
+ bool threw = false;
+ try {
+  static_cast<void>(uvco::run(loop, waitEventOom(ev), stop.get_token()));
+ } catch (std::bad_alloc const&) {
+  threw = true;
+ }
+ failAllocation = false;
+ CHECK(threw);
+ // Queue must still be empty and usable: a later wait completes after set().
+ ev.set();
+ CHECK(uvco::run(loop, waitEvent(ev)));
+}
 UVCO_TEST_MAIN

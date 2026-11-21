@@ -19,6 +19,7 @@
 
 ### Fixed
 - Channel `sendNow` / `recvNow` 在值的构造或移动抛异常时不再把已出队的等待者孤立；若把发送者的值补进缓冲后、取出队首时抛异常，会把该值移回发送者，避免丢元素。
+- `WaitQueue::enqueue` 在把节点链入侵入式链表之前分配 `CancelHook`，避免分配失败时留下悬空节点或在退栈时触发契约检查。
 
 ### Changed
 - BufferedReader 与 KcpEndpointBlock 的泵函数改为 CO2_BEG_MEMBER 成员协程，去掉静态 *Task/self 转接；公开行为不变。
