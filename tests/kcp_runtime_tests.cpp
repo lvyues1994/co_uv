@@ -376,7 +376,37 @@ TEST_CASE("KCP repeated shutdown leaks no descriptors") {
 #endif
 
 
+auto sendOversized(KcpSession &s, KcpMessage data)
+    CO2_BEG(co2::Task<Result<void>>,(s,data),Result<void> r;) {
+    CO2_AWAIT_SET(r, s.sendMessage(std::move(data)));
+    CO2_RETURN(r);
+}
+CO2_END
+
+TEST_CASE("KCP oversized sendMessage rejects before taking ownership") {
+    Loop loop;
+    auto a = KcpEndpoint::create(loop, local()), b = KcpEndpoint::create(loop, local());
+    CHECK(a && b);
+    KcpSessionOptions o;
+    o.core.messageLimit = 4;
+    auto s = a->openSession(*b->localAddress(), 1, o);
+    CHECK(s);
+    auto const r = run(loop, sendOversized(*s, KcpMessage(5, 'x')));
+    CHECK(not r && r.error() == static_cast<Errc>(UV_EMSGSIZE));
+    CHECK(s->stats().pendingSendBytes == 0);
+    CHECK(s->stats().queuedPackets == 0);
+    CHECK(s->stats().admissions == 0);
+    run(loop, sendOne(*s, KcpMessage(4, 'y')));
+    CHECK(s->stats().pendingSendBytes == 0);
+    CHECK(s->stats().admissions >= 1);
+    run(loop, closeH(*s));
+    run(loop, closeH(*a));
+    run(loop, closeH(*b));
+    drain(loop);
+}
+
 TEST_CASE("KCP localAddress after a receive-path stop returns bad_descriptor") {
+
     Loop loop;
     auto ep = KcpEndpoint::create(loop, local());
     CHECK(ep);

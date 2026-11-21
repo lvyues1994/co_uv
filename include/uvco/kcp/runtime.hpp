@@ -404,6 +404,7 @@ class KcpSessionBlock final : public HandleBlock {
         s.outputDrops = core_->outputDrops();
         s.queuedPackets = packetCount_;
         s.waitingSegments = core_->waitingSegments();
+        s.pendingSendBytes = pendingMessage_.size();
         return s;
     }
     void drive(ConstBuffer const *packet = nullptr) noexcept {
@@ -494,14 +495,15 @@ class KcpSessionBlock final : public HandleBlock {
     }
     bool beginSend(co2::coroutine_handle<> waiter, co2::stop_token token, KcpMessage message,
                    Errc &error) {
+        if (message.size() > core_->messageLimit()) {
+            error = static_cast<Errc>(UV_EMSGSIZE);
+            return false;
+        }
         if (!reserve(send_, sendCancel_, waiter, token, &cancelSend, error))
             return false;
         sendToken_ = std::move(token);
         pendingMessage_ = std::move(message);
-        if (pendingMessage_.size() > core_->messageLimit())
-            complete(send_, static_cast<Errc>(UV_EMSGSIZE));
-        else
-            drive();
+        drive();
         return true;
     }
     bool beginDrain(co2::coroutine_handle<> waiter, co2::stop_token token, Errc &error) {
