@@ -29,7 +29,12 @@
 //       CO2_AWAIT_SET(r, timer.tick());           // Result<std::uint64_t>
 //       // r.value()：自上次 tick() 以来到期的次数（≥1；没人等待时到期会累计，不丢失）
 //   }
+//   uvco::Timer timer;                            // 空句柄，之后再移动赋值
 //   CO2_AWAIT(timer.close());                     // 可选：等待 uv_close 完成
+//
+// 空句柄（isOpen() == false）上 start()/tick() 返回 Errc::bad_descriptor；
+// stop() / setRepeat() 无效果；repeat() / dueIn() 为 0，isActive() 为 false。
+// 有挂起 tick() 时移动赋值或析构仍是契约违规（与其它 Handle 相同）。
 //
 // tick() 的结果：
 //   - 已有累计的到期：立即完成，返回累计次数并清零；
@@ -89,15 +94,22 @@ class TimerBlock final : public watcher::NativeWatcherBlock<TimerBackend, TimerP
 
 class TickAwaiter {
   public:
-    explicit TickAwaiter(TimerBlock& block) noexcept : block_{&block} {}
+    explicit TickAwaiter(TimerBlock* block) noexcept : block_{block} {}
+    explicit TickAwaiter(TimerBlock& block) noexcept : TickAwaiter{&block} {}
 
     bool await_ready() const noexcept { return false; }
 
     template <class Promise> bool await_suspend(co2::coroutine_handle<Promise> const waiting) {
+        if (not block_)
+            return false;
         return block_->suspendTick(waiting, ::uvco::detail::co2compat::stopTokenOf(waiting));
     }
 
-    Result<std::uint64_t> await_resume() noexcept { return block_->resumeTick(); }
+    Result<std::uint64_t> await_resume() noexcept {
+        if (not block_)
+            return Errc::bad_descriptor;
+        return block_->resumeTick();
+    }
 
   private:
     HandleRef<TimerBlock> block_;
@@ -107,6 +119,7 @@ class TickAwaiter {
 
 class Timer : public detail::Handle<detail::TimerBlock> {
   public:
+    Timer() noexcept = default; // 空句柄（isOpen() == false），可作为帧局部变量的初值。
     explicit Timer(Loop& loop) : Handle{new detail::TimerBlock{loop}} {}
     static Result<Timer> create(Loop& loop) {
         std::unique_ptr<detail::TimerBlock> block;
@@ -120,29 +133,43 @@ class Timer : public detail::Handle<detail::TimerBlock> {
     // 启动（或重启）：从调用时刻起 timeout 后首次到期，之后每 repeat 到期一次（0 = 一次性）。清空累计。
     Result<void> start(std::chrono::milliseconds const timeout,
                        std::chrono::milliseconds const repeat = std::chrono::milliseconds{0}) {
+        if (not isOpen())
+            return Errc::bad_descriptor;
         return block().start(detail::toMilliseconds(timeout), detail::toMilliseconds(repeat));
     }
 
-    // 停止；挂起中的 tick() 以 Errc::aborted 结束。清空累计。
-    void stop() noexcept { block().stop(); }
+    // 停止；挂起中的 tick() 以 Errc::aborted 结束。清空累计。空句柄上无效果。
+    void stop() noexcept {
+        if (isOpen())
+            block().stop();
+    }
 
     void setRepeat(std::chrono::milliseconds const repeat) noexcept {
-        uv_timer_set_repeat(block().raw(), detail::toMilliseconds(repeat));
+        if (isOpen())
+            uv_timer_set_repeat(block().raw(), detail::toMilliseconds(repeat));
     }
     std::chrono::milliseconds repeat() const noexcept {
+        if (not isOpen())
+            return std::chrono::milliseconds{0};
         return std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(
             uv_timer_get_repeat(block().raw()))};
     }
-    // 距下一次到期的时间（未启动为 0）。
+    // 距下一次到期的时间（未启动或空句柄为 0）。
     std::chrono::milliseconds dueIn() const noexcept {
+        if (not isOpen())
+            return std::chrono::milliseconds{0};
         return std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(
             uv_timer_get_due_in(block().raw()))};
     }
     bool isActive() const noexcept {
+        if (not isOpen())
+            return false;
         return uv_is_active(reinterpret_cast<uv_handle_t const*>(block().raw())) != 0;
     }
 
-    UVCO_NODISCARD detail::TickAwaiter tick() noexcept { return detail::TickAwaiter{block()}; }
+    UVCO_NODISCARD detail::TickAwaiter tick() noexcept {
+        return isOpen() ? detail::TickAwaiter{block()} : detail::TickAwaiter{nullptr};
+    }
     UVCO_NODISCARD detail::TickAwaiter next() noexcept { return tick(); }
   private:
     explicit Timer(detail::TimerBlock* block) noexcept : Handle{block} {}

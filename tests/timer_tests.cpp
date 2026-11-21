@@ -390,4 +390,34 @@ TEST_CASE("Timer: unawaited close() still closes") {
     CHECK(not timer.isOpen());
 }
 
+auto tickOnce(uvco::Timer& timer)
+    CO2_BEG(co2::Task<uvco::Result<std::uint64_t>>, (timer), uvco::Result<std::uint64_t> r;) {
+    CO2_AWAIT_SET(r, timer.tick());
+    CO2_RETURN(r);
+}
+CO2_END
+
+TEST_CASE("Timer: default constructs empty and can be move-assigned") {
+    uvco::Loop loop;
+    uvco::Timer empty;
+    CHECK(not empty.isOpen());
+    CHECK(not static_cast<bool>(empty));
+    CHECK(not empty.isActive());
+    CHECK(empty.repeat() == 0ms);
+    CHECK(empty.dueIn() == 0ms);
+    empty.stop();
+    empty.setRepeat(1ms);
+    CHECK(empty.start(1ms).error() == Errc::bad_descriptor);
+    auto const t = uvco::run(loop, tickOnce(empty));
+    CHECK(not t && t.error() == Errc::bad_descriptor);
+    empty = uvco::Timer{loop};
+    CHECK(empty.isOpen());
+    CHECK(empty.start(1ms));
+    uvco::Timer other{loop};
+    empty = std::move(other);
+    CHECK(empty.isOpen());
+    CHECK(not other.isOpen());
+    static_cast<void>(empty.close());
+}
+
 UVCO_TEST_MAIN

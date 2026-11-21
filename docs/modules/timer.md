@@ -10,7 +10,7 @@
 
 | 名称 | 说明 |
 | --- | --- |
-| `Timer(loop)` / `Timer::create(loop)` | 可重复定时器，只可移动。`create` 在 init 失败时返回 Result。 |
+| `Timer()` / `Timer(loop)` / `Timer::create(loop)` | 可重复定时器，只可移动。默认构造是空句柄（`isOpen()` 为 false）。空对象上 `start()` / `tick()` 返回 `bad_descriptor`；`stop()` / `setRepeat()` 无效果；`repeat()` / `dueIn()` 为 0。`create` 在 init 失败时返回 Result。 |
 | `start(timeout, repeat = 0ms)` | 从调用时刻起 timeout 后首次到期，之后每 repeat 一次（0 表示一次性）。清空累计。 |
 | `stop()` | 停止；挂起的 `tick()` 以 `aborted` 结束。清空累计。 |
 | `setRepeat` / `repeat()` / `dueIn()` / `isActive()` | 重复间隔、距下次到期（未启动为 0）、是否活动。 |
