@@ -13,7 +13,7 @@
 | `ProcessOptions` | `file`；`args` **不含** argv[0]（永远是 file）；`env` + `inheritEnv`（空 env 且 inheritEnv=false 表示空环境）；`cwd`；`stdio`（默认忽略三路）；`detached`；`privateGroup`（POSIX 新 session/group）；`setUid`/`setGid`。 |
 | `ProcessStdio::ignore()` / `inherit(fd)` / `inherit(Pipe&)` / `createPipe(pipe, childReads, childWrites)` | 方向按**子进程**视角。父端 Pipe 须在同一 Loop 上已初始化且尚未打开对端。 |
 | `spawn(loop, options)` | `Result<Process>`。 |
-| `wait()` | `Result<ExitStatus>`。`ExitStatus::{exitStatus, termSignal}`。同时只能有一个 wait。`close()` 已经发起但子进程尚未退出时，新的 wait 立即返回 `aborted`。 |
+| `wait()` | `Result<ExitStatus>`。`ExitStatus::{exitStatus, termSignal}`。同时只能有一个 wait。必须在 `close()` 之前取得 awaiter；`close()` 之后再调用 `p.wait()` 是契约违规。已经取得的等待在 `close()` 已发起、子进程尚未退出时开始，立即返回 `aborted`。 |
 | `kill(signal)` | 向该子进程发信号。已退出为 `ESRCH`，正在关闭为 `aborted`。 |
 | `signalGroup(signal)` | POSIX 且 `privateGroup`（或 spawn 时 detached 导致的私有组）时，向进程组发信号。不是严格 containment。Windows 为 `ENOTSUP`。leader 已退出/回收后拒绝旧 PGID。缺少 `WNOWAIT` 时可能 `ENOTSUP`。 |
 | `detach()` | 停止监视并把 OS 回收责任交给调用者，返回 pid。 |

@@ -185,6 +185,8 @@ class Process : public detail::Handle<detail::ProcessBlock> {
     // pending wait and completes only after exit/reap. Neither sends a signal.
     // Loop teardown also waits for non-detached children, potentially forever.
     // Pending wait must finish or be explicitly aborted before owner destruction.
+    // 必须在 close() 之前取得。close() 之后再调用 p.wait() 是契约违规。
+    // 已取得的 awaiter 在 close 已发起、子进程尚未退出时开始，立即返回 aborted。
     detail::ProcessWaitAwaiter wait() { return detail::ProcessWaitAwaiter{block()}; }
     Result<void> kill(int signal) {
         auto& b = block();

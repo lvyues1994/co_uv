@@ -5,6 +5,7 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Changed
+- 文档：`Process::wait()` 必须在 `close()` 之前取得；`close()` 之后再调用 `p.wait()` 是契约违规。已取得的等待在关闭已发起、子进程尚未退出时开始，仍立即返回 `aborted`。
 - 文档：`Timer::dueIn()` 仅在 `isActive()` 时有意义；`stop()` 之后仍返回 libuv 的剩余时间，可能非 0。
 - 文档：KCP 把 IPv4 与 IPv4 映射的 IPv6 视为不同对端；需要单一身份时由应用绑定 IPv4 或自行规范化地址。
 
