@@ -35,7 +35,7 @@
 | `Tcp::open(loop, uv_os_sock_t)` | 先 `create()`，成功才移交 fd；失败由调用者关闭。类型必须正确且未被其他句柄拥有。 |
 | `bind(address, flags=0)` | 绑定。 |
 | `connect(address)` | `Result<void>`。取消会**关闭整个 Tcp**，之后操作返回 `bad_descriptor`。 |
-| `setNoDelay` / `setKeepAlive` | TCP 选项。 |
+| `setNoDelay` / `setKeepAlive` | TCP 选项。`setKeepAlive` 的 delay 向下取整到秒且至少 1 秒；超过 `unsigned` 上限时返回 `invalid_argument`，不会截断。 |
 | `localAddress()` / `peerAddress()` | `Result<SocketAddress>`。 |
 
 ### Pipe

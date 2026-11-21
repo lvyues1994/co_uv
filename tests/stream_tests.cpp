@@ -1,4 +1,5 @@
 #include <chrono>
+#include <limits>
 #include <cstddef>
 #include <cstdio>
 #include <string>
@@ -583,6 +584,19 @@ TEST_CASE("Tcp: close() with pending read, write and accept -> aborted") {
     std::vector<char> big(64 * 1024 * 1024, 'z');
     uvco::run(loop, closeScenario(loop, server, client, conn, buf, big));
     CHECK(not client.isOpen() && not server.isOpen() && conn.isOpen());
+}
+
+TEST_CASE("Tcp::setKeepAlive rejects delays exceeding unsigned range instead of truncating") {
+    uvco::Loop loop;
+    Tcp sock{loop};
+    CHECK(sock.bind(*uvco::SocketAddress::ipv4("127.0.0.1", 0)));
+    CHECK(sock.setKeepAlive(true, std::chrono::seconds{1}));
+    // unsigned_max + 100 would silently become 99s if only static_cast<unsigned>.
+    auto const huge = std::chrono::seconds{
+        static_cast<std::chrono::seconds::rep>((std::numeric_limits<unsigned>::max)()) + 100};
+    auto const r = sock.setKeepAlive(true, huge);
+    CHECK(not r && r.error() == Errc::invalid_argument);
+    CHECK(sock.setKeepAlive(false));
 }
 
 } // namespace

@@ -3,6 +3,8 @@
 #include <new>
 
 #include <chrono>
+#include <cstdint>
+#include <limits>
 #include <utility>
 
 #include "uvco/detail/libuv.hpp"
@@ -120,10 +122,15 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
     }
 
     // delay：开启时，连接空闲多久后开始发送 keepalive 探测（向下取整到秒，至少 1 秒）。
+    // 超过 unsigned 可表示范围时返回 invalid_argument，避免截断成一个较小的成功值。
     Result<void> setKeepAlive(bool const enable,
                               std::chrono::seconds const delay = std::chrono::seconds{60}) noexcept {
-        unsigned const seconds =
-            delay.count() < 1 ? 1u : static_cast<unsigned>(delay.count());
+        auto const count = delay.count();
+        if (count > 0 &&
+            static_cast<std::uint64_t>(count) > (std::numeric_limits<unsigned>::max)()) {
+            return Errc::invalid_argument;
+        }
+        unsigned const seconds = count < 1 ? 1u : static_cast<unsigned>(count);
         return fromStatus(uv_tcp_keepalive(raw(), enable ? 1 : 0, seconds));
     }
 
