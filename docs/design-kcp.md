@@ -138,7 +138,7 @@ awaiter 名为草图，不直接冒充已有 detail::CloseAwaiter 的全部行�
 `sendMessage(KcpMessage)` 在调用时转移 buffer 所有权；即使取消/拒绝也不保证退还 buffer，需要重试的调用者保留源副本。
 库限制内部待 admission 数量；调用者自己囤积的未启动 awaiter/消息不属于库的内存预算。
 
-决策优先级：已终止 -> terminal error；仍活跃但预取消 -> canceled；槽被占 -> busy；然后尝试数据/预算。
+决策优先级：已终止 -> terminal error；仍活跃但预取消 -> canceled；槽被占 -> busy；然后尝试数据/预算（包括超消息上限的 `EMSGSIZE`，此时尚未取得载荷所有权）。
 每个操作只完成一次。send 在整条提交点、recv 在结果所有权取走点、drain 在空闲条件成立点锁定结果。
 所有业务通知均 `loop.schedule` 延后，**包括 native callback、取消 callback 与关闭**；
 不得在 input/update/flush/output 栈上恢复业务协程。与旧模块 native inline 策略的差异是本模块防重入的明确选择。

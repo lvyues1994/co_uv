@@ -405,6 +405,50 @@ TEST_CASE("KCP oversized sendMessage rejects before taking ownership") {
     drain(loop);
 }
 
+TEST_CASE("KCP oversized sendMessage after pre-cancel or abort reports state first") {
+    Loop loop;
+    auto a = KcpEndpoint::create(loop, local()), b = KcpEndpoint::create(loop, local());
+    CHECK(a && b);
+    KcpSessionOptions o;
+    o.core.messageLimit = 4;
+    auto s = a->openSession(*b->localAddress(), 1, o);
+    CHECK(s);
+    co2::stop_source stop;
+    stop.request_stop();
+    auto r = run(loop, sendOversized(*s, KcpMessage(5, 'x')), stop.get_token());
+    CHECK(not r && r.error() == Errc::canceled);
+    CHECK(s->stats().pendingSendBytes == 0);
+    s->abort();
+    r = run(loop, sendOversized(*s, KcpMessage(5, 'x')));
+    CHECK(not r && r.error() == Errc::aborted);
+    CHECK(s->stats().pendingSendBytes == 0);
+    run(loop, closeH(*s));
+    run(loop, closeH(*a));
+    run(loop, closeH(*b));
+    drain(loop);
+}
+
+TEST_CASE("KCP oversized sendMessage on a busy slot reports busy first") {
+    Loop loop;
+    auto a = KcpEndpoint::create(loop, local()), b = KcpEndpoint::create(loop, local());
+    CHECK(a && b);
+    KcpSessionOptions o;
+    o.core.messageLimit = 4;
+    auto first = a->openSession(*b->localAddress(), 1, o);
+    CHECK(first);
+    ExposedSession s{std::move(*first)};
+    detail::RunCompletion completion{loop};
+    Errc error = Errc::aborted;
+    CHECK(s.state().beginSend(completion.handle(), {}, KcpMessage(4, 'y'), error));
+    Errc second = Errc::aborted;
+    CHECK(not s.state().beginSend(completion.handle(), {}, KcpMessage(5, 'x'), second));
+    CHECK(second == Errc::busy);
+    run(loop, closeH(s));
+    run(loop, closeH(*a));
+    run(loop, closeH(*b));
+    drain(loop);
+}
+
 TEST_CASE("KCP localAddress after a receive-path stop returns bad_descriptor") {
 
     Loop loop;

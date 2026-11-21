@@ -495,6 +495,11 @@ class KcpSessionBlock final : public HandleBlock {
     }
     bool beginSend(co2::coroutine_handle<> waiter, co2::stop_token token, KcpMessage message,
                    Errc &error) {
+        Result<void> const ready = checkSender(token);
+        if (!ready) {
+            error = ready.error();
+            return false;
+        }
         if (message.size() > core_->messageLimit()) {
             error = static_cast<Errc>(UV_EMSGSIZE);
             return false;
