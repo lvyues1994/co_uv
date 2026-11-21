@@ -123,4 +123,36 @@ static_assert(not std::is_copy_constructible<uvco::Result<std::unique_ptr<int>>>
               "move-only Result must advertise noncopyability");
 static_assert(not std::is_copy_assignable<uvco::Result<std::unique_ptr<int>>>::value,
               "move-only Result must advertise noncopyability");
+
+namespace {
+struct CopyOnlyNoMove {
+    int v = 0;
+    CopyOnlyNoMove() = default;
+    explicit CopyOnlyNoMove(int x) : v(x) {}
+    CopyOnlyNoMove(CopyOnlyNoMove const& o) : v(o.v) {}
+    CopyOnlyNoMove& operator=(CopyOnlyNoMove const& o) {
+        v = o.v;
+        return *this;
+    }
+    CopyOnlyNoMove(CopyOnlyNoMove&&) = delete;
+    CopyOnlyNoMove& operator=(CopyOnlyNoMove&&) = delete;
+};
+}
+
+TEST_CASE("Result copy-assign of a copyable move-deleted type") {
+    CopyOnlyNoMove one{1};
+    CopyOnlyNoMove two{2};
+    uvco::Result<CopyOnlyNoMove> a{one};
+    uvco::Result<CopyOnlyNoMove> b{two};
+    b = a;
+    CHECK(b && b->v == 1);
+    CHECK(a && a->v == 1);
+    uvco::Result<CopyOnlyNoMove> empty{uvco::Errc::again};
+    empty = a;
+    CHECK(empty && empty->v == 1);
+    uvco::Result<CopyOnlyNoMove> canceled{uvco::Errc::canceled};
+    b = canceled;
+    CHECK(not b && b.error() == uvco::Errc::canceled);
+}
+
 UVCO_TEST_MAIN

@@ -61,8 +61,7 @@ template <class T> class UVCO_NODISCARD Result {
 
     using CopyArg = typename std::conditional<std::is_copy_constructible<T>::value,
                                                Result const&, detail::DisabledResultCopy>::type;
-    using AssignArg = typename std::conditional<std::is_copy_constructible<T>::value &&
-                                                 std::is_copy_assignable<T>::value,
+    using AssignArg = typename std::conditional<std::is_copy_constructible<T>::value,
                                                  Result const&, detail::DisabledResultCopy>::type;
     Result(CopyArg other) : hasValue_{other.hasValue_} {
         if (hasValue_)
@@ -137,13 +136,20 @@ template <class T> class UVCO_NODISCARD Result {
         if (hasValue_) value_.~T();
     }
 
+    template <class U>
+    void reconstructFromTmp(U&& tmp) {
+        ::new (static_cast<void*>(&value_)) T(std::forward<U>(tmp));
+    }
+
     template <class Other> void assign(Other&& other) {
-        // Never require T to be assignable: always destroy and move-construct.
+        // Never require T to be assignable: always destroy and copy- or move-construct.
         if (hasValue_ && other.hasValue_) {
             T tmp(std::forward<Other>(other).value_);
             value_.~T();
             try {
-                ::new (static_cast<void*>(&value_)) T(std::move(tmp));
+                using ValueRef = typename std::conditional<
+                    std::is_lvalue_reference<Other>::value, T&, T&&>::type;
+                reconstructFromTmp(static_cast<ValueRef>(tmp));
             } catch (...) {
                 hasValue_ = false;
                 errc_ = Errc::no_memory;
