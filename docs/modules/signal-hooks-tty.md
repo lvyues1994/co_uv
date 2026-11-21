@@ -38,11 +38,11 @@
 | --- | --- |
 | `Tty::open(loop, fd)` 一类工厂 | 通过复制 fd 再交给 libuv（duplicate-only），避免抢走调用者的描述符。 |
 | `read` / `write` / `shutdown` / `tryWrite` | 与 stream 相同的拉模式与写取消关流规则。 |
-| `setMode(TtyMode::{Normal, Raw, Io})` / `restore()` | 恢复即回到 Normal。 |
+| `setMode(TtyMode::{Normal, Raw, Io})` / `restore()` | 恢复即回到 Normal。所有内部 `uv_close` 路径（包括写取消）都会先尝试恢复 Normal。 |
 | `getSize()` | `Result<TerminalSize>`。 |
 | `isReadable` / `isWritable` / `writeQueueSize` | 查询。 |
 
-没有精确的模式快照/租约（ModeGuard）——改模式是进程级/描述符级副作用，需调用者自行恢复。
+没有精确的模式快照/租约（ModeGuard）——改模式是进程级/描述符级副作用，需调用者自行恢复。内部关闭路径会尽力把模式恢复为 Normal；在 libuv 1.50 上 `uv_close` 本身也会恢复 termios，因此不能只靠 `tcgetattr` 判断 uvco 是否调用了恢复。
 
 ## 语义
 

@@ -80,6 +80,9 @@ class HandleBlock : public LoopResident {
     void closeInternally() noexcept {
         UVCO_CONTRACT_CHECK(loop().isLoopThread());
         if (closing_) return;
+        // Hook must run before closing_ is set: TTY restoreForClose skips once
+        // the handle is already marked closing.
+        prepareClose();
         closing_ = true;
         uv_close(uvHandle(), &HandleBlock::onClose);
         abortPending();
@@ -100,6 +103,7 @@ class HandleBlock : public LoopResident {
     virtual uv_handle_t* uvHandle() noexcept = 0;
     virtual void abortPending() noexcept = 0;
     virtual void beginClose() noexcept { closeInternally(); }
+    virtual void prepareClose() noexcept {}
 
     // A self-reaping handle may outlive its public owner without closing yet.
     void relinquishOwnership() noexcept {

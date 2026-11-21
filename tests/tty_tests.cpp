@@ -1,4 +1,5 @@
 #include <array>
+#include <vector>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -106,6 +107,36 @@ TEST_CASE("Loop-first TTY teardown restores terminal mode and leaves an orphan o
     }
     termios restored{}; CHECK(tcgetattr(p.slave,&restored)==0); CHECK(restored.c_lflag==original.c_lflag);
     static_cast<void>(tty.close()); CHECK(fcntl(p.slave,F_GETFD)>=0);
+}
+auto writeUntilCancel(uvco::Tty& tty, uvco::ConstBuffer buf)
+    CO2_BEG(co2::Task<uvco::Result<void>>,(tty,buf),uvco::Result<void> r;) {
+    CO2_AWAIT_SET(r,tty.write(buf));
+    CO2_RETURN(r);
+}
+CO2_END
+TEST_CASE("TTY write cancellation restores mode before uv_close") {
+    // libuv 1.50 在 uv_close 时也会把 termios 恢复成 NORMAL，所以不能只用
+    // tcgetattr 证明 uvco 调用了 restoreForClose。这里检查 TtyBlock 自己的
+    // mode_：未在 closeInternally 之前恢复时，mode_ 会仍是 Raw。
+    Pty p; uvco::Loop loop;
+    auto made=uvco::Tty::duplicate(loop,p.slave); CHECK(made);
+    Tty tty{std::move(*made)};
+    CHECK(tty.setMode(uvco::TtyMode::Raw));
+    CHECK(tty.impl().mode()==uvco::TtyMode::Raw);
+    auto* block=&tty.impl();
+    uvco::detail::HandleRef<uvco::detail::TtyBlock> lease{block};
+    std::vector<char> payload(128u*1024u,'x');
+    co2::stop_source source;
+    auto task=writeUntilCancel(tty,uvco::ConstBuffer{payload.data(),payload.size()});
+    uvco::detail::RunCompletion done{loop};
+    uvco::detail::co2compat::TaskAccess::start(task,done.handle(),source.get_token());
+    static_cast<void>(uv_run(loop.raw(),UV_RUN_NOWAIT));
+    source.request_stop();
+    uvco::drain(loop);
+    CHECK(done.finished);
+    auto r=uvco::detail::co2compat::TaskAccess::takeResult(task);
+    CHECK(not r && (r.error()==uvco::Errc::canceled || r.error()==uvco::Errc::aborted));
+    CHECK(block->mode()==uvco::TtyMode::Normal);
 }
 #ifdef __linux__
 namespace { int descriptors() { auto* dir=opendir("/proc/self/fd"); CHECK(dir); int n=0; while(readdir(dir)) ++n; closedir(dir); return n; } }

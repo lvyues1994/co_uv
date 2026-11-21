@@ -92,6 +92,7 @@ class TtyBlock final : public StreamBlock {
         if (status == 0) mode_ = mode;
         return fromStatus(status);
     }
+    TtyMode mode() const noexcept { return mode_; }
   private:
     uv_handle_t* uvHandle() noexcept override { return reinterpret_cast<uv_handle_t*>(&tty_); }
     Result<StreamBlock*> newPeer() noexcept override {
@@ -105,6 +106,7 @@ class TtyBlock final : public StreamBlock {
         static_cast<void>(uv_read_stop(stream()));
         if (uv_tty_set_mode(&tty_, UV_TTY_MODE_NORMAL) == 0) mode_ = TtyMode::Normal;
     }
+    void prepareClose() noexcept override { restoreForClose(); }
     void beginClose() noexcept override { restoreForClose(); closeInternally(); }
     void loopClosing() noexcept override { restoreForClose(); closeInternally(); }
     uv_tty_t tty_{};

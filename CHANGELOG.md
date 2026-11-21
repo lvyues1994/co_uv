@@ -5,6 +5,7 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Added
+- `TtyBlock::mode()`：返回最近一次成功 `setMode` / 关闭恢复后的模式。
 - `KcpSessionStats::pendingSendBytes`：尚未交给核心的待发送载荷字节数。
 - `KcpEndpoint::abort(reason = aborted)`：停止共享 UDP 端点的收发泵并关闭底层 UDP，与 `KcpSession` / `KcpStream` 的 `abort` 对齐。端点句柄仍保持打开，直到显式 `close()`。
 - `DnsResolver()` 空句柄、移动赋值、`isOpen()` / `explicit operator bool()`。空对象上 `resolve()` 返回 `bad_descriptor`，`invalidate()` 为空操作，`cacheSize()` 为 0。移动赋值会释放目标原先的 resolver，并中止其中尚未完成的查询（与析构相同）。
@@ -24,6 +25,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- TTY 在内部 `uv_close` 路径（包括写取消）上会先恢复终端模式。libuv 1.50 自己也会在 close 时恢复 termios，因此回归测试检查的是 `TtyBlock` 记录的 mode，而不是只看 termios。
 - `BufferedReader::readLine` 记住已扫描位置，跨多次 `fill` 时不再从行首重扫。`lineScanBytes()` 报告累计扫描字节，便于核对。
 - `whenAny` 的 `maxOf` 只计算一次后缀最大值，20 路及以上的 `int` 分支在 Clang 下可以编译。
 - `KcpSession::sendMessage` 在消息超过上限时先拒绝（`EMSGSIZE`），再接受所有权，超长载荷不再留在会话里。
