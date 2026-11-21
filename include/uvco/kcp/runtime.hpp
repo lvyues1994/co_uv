@@ -1184,9 +1184,13 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
         return KcpEndpoint{raw};
     }
     Result<SocketAddress> localAddress() const noexcept {
-        if (not isOpen())
+        if (not isOpen() || not block().udp().isOpen())
             return Errc::bad_descriptor;
         return block().udp().localAddress();
+    }
+    void abort(Errc reason = Errc::aborted) noexcept {
+        if (isOpen())
+            block().stop(reason);
     }
     std::size_t sessionCount() const noexcept {
         return isOpen() ? block().sessionCount() : 0;

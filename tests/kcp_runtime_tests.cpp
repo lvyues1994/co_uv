@@ -376,7 +376,23 @@ TEST_CASE("KCP repeated shutdown leaks no descriptors") {
 #endif
 
 
+TEST_CASE("KCP localAddress after a receive-path stop returns bad_descriptor") {
+    Loop loop;
+    auto ep = KcpEndpoint::create(loop, local());
+    CHECK(ep);
+    CHECK(ep->isOpen());
+    CHECK(ep->localAddress());
+    ep->abort();
+    drain(loop);
+    CHECK(ep->isOpen());
+    auto const addr = ep->localAddress();
+    CHECK(not addr && addr.error() == Errc::bad_descriptor);
+    run(loop, closeH(*ep));
+    drain(loop);
+}
+
 TEST_CASE("KCP default constructs empty and can be move-assigned") {
+
     Loop loop;
     KcpEndpoint ep;
     KcpSession sess;

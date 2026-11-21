@@ -19,6 +19,7 @@
 | `CoreOptions` | 默认 MTU 1200、消息上限 64KiB、发送窗 128、接收窗 128、interval 20ms、fastResend 2、拥塞控制开。`turbo()` 把 interval 调到 10 并关闭拥塞控制。 |
 | `KcpCore::create(conv, options, sink)` | 纯同步核，供确定性测试或自管 I/O。 |
 | `KcpEndpoint::create(loop, bind, options = {})` | 共享 UDP 端点。`KcpEndpointOptions` 含 mtu、packetLimit、sessionLimit、是否 accept、候选限制与 TTL。 |
+| `KcpEndpoint::{localAddress, sessionCount, candidateCount, acceptPeer, openSession, openStream, abort}` | `localAddress` 在内部 UDP 已关闭（收包错误或 `abort` 之后）返回 `bad_descriptor`。`abort` 停止收发泵并关闭底层 UDP，句柄仍保持打开直到 `close()`。 |
 | `KcpSession()` / `KcpStream()` / `KcpEndpoint()` | 空句柄（`isOpen()` 为 false），可作为帧局部变量的初值。收发、`acceptPeer()`、`openSession` / `openStream` 返回 `Errc::bad_descriptor`；计数与 `stats()` 为 0；`abort()` 无效果。有挂起操作时移动赋值仍是契约违规。 |
 | `openSession(peer, conv, options)` / `openStream(...)` | 主动打开。stream API 会把 `core.stream=true`。同一 peer+conv 不能重复打开（`EADDRINUSE`）。 |
 | `acceptPeer()` | `Result<KcpIncoming>`。仅当 `options.accept==true`。主动拉取未知 conv 的首包。 |

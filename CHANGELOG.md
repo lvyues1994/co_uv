@@ -5,6 +5,7 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Added
+- `KcpEndpoint::abort(reason = aborted)`：停止共享 UDP 端点的收发泵并关闭底层 UDP，与 `KcpSession` / `KcpStream` 的 `abort` 对齐。端点句柄仍保持打开，直到显式 `close()`。
 - `DnsResolver()` 空句柄、移动赋值、`isOpen()` / `explicit operator bool()`。空对象上 `resolve()` 返回 `bad_descriptor`，`invalidate()` 为空操作，`cacheSize()` 为 0。移动赋值会释放目标原先的 resolver，并中止其中尚未完成的查询（与析构相同）。
 - `Timer()` 空句柄：`start()` / `tick()` 返回 `bad_descriptor`；查询接口在空对象上返回 0 / false，不崩溃。
 - `KcpSession()` / `KcpStream()` / `KcpEndpoint()` 空句柄：收发、accept 与 `openSession` / `openStream` 返回 `bad_descriptor`；`stats()` / 计数为 0，`abort()` 无效果。有挂起操作时移动赋值仍是契约违规（与其它 Handle 相同）。
@@ -22,6 +23,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- `KcpEndpoint::localAddress` 在内部 UDP 因收包错误或 `abort` 已关闭后返回 `bad_descriptor`，不再因访问空 UDP 句柄而中止进程。
 - `Process::wait` 在 `close` 已经发起但子进程尚未退出时立即返回 `aborted`，不再等到进程退出。
 - `queueWork` 在把工作体异常重新抛出时会清空已保存的 `exception_ptr`，复用同一个 awaiter 时（包括下一轮预取消）不会再次抛出上一轮的异常。
 - `connect` 在空的 `DnsResolver` 上返回 `bad_descriptor`，不再因检查 `loop()` 而中止进程。
