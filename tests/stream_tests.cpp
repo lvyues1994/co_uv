@@ -436,6 +436,15 @@ TEST_CASE("Pipe: bind and connect reject paths with an embedded NUL") {
     CHECK(not r && r.error() == Errc::invalid_argument);
 }
 
+#if UV_VERSION_HEX < 0x012E00
+TEST_CASE("Pipe: legacy Unix paths must leave room for the terminating NUL") {
+    std::size_t const capacity = sizeof(sockaddr_un::sun_path);
+    CHECK(uvco::detail::pipePathStatus(std::string(capacity - 1, 'x')) == 0);
+    CHECK(uvco::detail::pipePathStatus(std::string(capacity, 'x')) == UV_EINVAL);
+    CHECK(uvco::detail::pipePathStatus(std::string(capacity + 1, 'x')) == UV_EINVAL);
+}
+#endif
+
 TEST_CASE("Pipe: bind and connect reject paths longer than the platform socket limit") {
     uvco::Loop loop;
     std::string const path = pipePath("toolong") + std::string(256, 'x');

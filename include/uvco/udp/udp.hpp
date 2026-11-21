@@ -371,9 +371,6 @@ class UdpSendAwaiter {
     bool started_ = false;
 };
 
-static_assert(sizeof(UdpSendAwaiter) <= CO2_AWAIT_STORAGE_SIZE,
-              "UdpSendAwaiter should fit co2's inline await slot");
-
 } // namespace detail
 
 class Udp : public detail::Handle<detail::UdpBlock> {

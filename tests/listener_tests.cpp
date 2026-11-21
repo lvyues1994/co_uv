@@ -19,5 +19,16 @@ TEST_CASE("PipeListener facade accepts connected Pipe"){
  CHECK(listener.bind(path));CHECK(listener.listen());CHECK((uvco::run(loop,connect<uvco::PipeListener,uvco::Pipe>(loop,listener,path))));
  static_cast<void>(listener.close());loop.runUntilIdle();uv_fs_t req{};uv_fs_unlink(nullptr,&req,path.c_str(),nullptr);uv_fs_req_cleanup(&req);
 }
+#else
+TEST_CASE("PipeListener accepts a Windows name longer than 256 UTF-8 bytes") {
+    uvco::Loop loop;
+    uvco::PipeListener listener{loop};
+    std::string name = R"(\\.\pipe\uvco-listener-)" + std::to_string(uv_os_getpid());
+    for (int i = 0; i < 85; ++i) name += u8"\u7ba1";
+    CHECK(name.size() > 256);
+    CHECK(listener.bind(name));
+    CHECK(listener.listen());
+    CHECK((uvco::run(loop, connect<uvco::PipeListener, uvco::Pipe>(loop, listener, name))));
+}
 #endif
 UVCO_TEST_MAIN

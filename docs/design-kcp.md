@@ -135,10 +135,10 @@ awaiter 名为草图，不直接冒充已有 detail::CloseAwaiter 的全部行�
 
 并发新发送可延长 drain，甚至使其一直等；它不是某条消息的 ACK future 或固定发送屏障。
 未提交的 send waiter 不计入已发送集合，drain 返回后仍可能提交；调用者要稳定屏障须先停止并发 producer。
-`sendMessage(KcpMessage)`（包括 `sendMessage(std::move(msg))`）在调用时已经转移调用者的 buffer 所有权；即使稍后得到 `EMSGSIZE`、取消或拒绝，也不保证把 buffer 退还给调用者，需要重试的调用者应保留源副本。长度检查保证的是“载荷未移入会话控制块”，不是“调用者仍持有原 buffer”。
+`sendMessage(KcpMessage)` 按值接收消息。`sendMessage(msg)` 在调用时复制左值，调用者保留原消息，可在失败后重试。`sendMessage(std::move(msg))` 在调用时移交缓冲，即使随后返回 `EMSGSIZE`、取消或拒绝，调用者也需另备副本才能重试原消息。
 库限制内部待 admission 数量；调用者自己囤积的未启动 awaiter/消息不属于库的内存预算。
 
-决策优先级：已终止 -> terminal error；仍活跃但预取消 -> canceled；槽被占 -> busy；然后尝试数据/预算（包括超消息上限的 `EMSGSIZE`，此时载荷未进入会话控制块，但调用者的 buffer 已在调用时被移走）。
+决策优先级：已终止 -> terminal error；仍活跃但预取消 -> canceled；槽被占 -> busy；然后尝试数据/预算（包括超消息上限的 `EMSGSIZE`，此时载荷未进入会话控制块）。
 每个操作只完成一次。send 在整条提交点、recv 在结果所有权取走点、drain 在空闲条件成立点锁定结果。
 所有业务通知均 `loop.schedule` 延后，**包括 native callback、取消 callback 与关闭**；
 不得在 input/update/flush/output 栈上恢复业务协程。与旧模块 native inline 策略的差异是本模块防重入的明确选择。

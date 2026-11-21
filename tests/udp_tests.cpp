@@ -24,6 +24,9 @@ using uvco::Udp;
 
 namespace {
 
+static_assert(sizeof(void*) != 8 || sizeof(uvco::detail::UdpSendAwaiter) <= 64,
+              "UDP send should fit the default 64-bit co2 slot");
+
 struct StopLater {
     StopLater(co2::stop_source& source, std::chrono::milliseconds delay)
         : thread{[&source, delay] {

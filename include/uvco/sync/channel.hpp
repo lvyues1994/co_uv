@@ -39,10 +39,9 @@
 //     挂起中 stop_token 被请求 → UV_ECANCELED 并离开队列。已被唤醒者结果不变。
 //   - trySend / tryRecv：不挂起；无法立即完成时 UV_EAGAIN（trySend 失败时不移动实参）。
 //   - 异常：recvNow 先把队首（或会合时发送者的值）移动构造成 Result，成功后再出队
-//     或唤醒发送者。接纳挂起的发送者时只做 buffer_.push_back(std::move(sender.value))：
+//     或唤醒发送者。接纳挂起的发送者时只在缓冲尾部移动构造该值：
 //     deque 在尾部插入有强保证，失败则容器不变。接纳失败时把该发送者移出队列，
-//     在其 send() 恢复时重新抛出异常（exception_ptr 记在 Channel 上，避免加大 64
-//     字节 await 槽）；接收者仍得到自己的值，并继续按容量接纳后续发送者。
+//     由发送操作自身保存并重新抛出异常；接收者仍得到自己的值，并继续按容量接纳后续发送者。
 //     立即发送路径要求发送队列为空，避免新发送者插队。T 只需可移动构造，不要求可赋值。
 //     会合路径上，若最后把已构造成功的 Result 再移动交给调用方时抛异常，发送者可能
 //     已被唤醒；仅当 std::is_nothrow_move_constructible<T> 时保证交付与确认同时成立。
@@ -53,11 +52,41 @@ namespace uvco {
 template <class T> class Channel {
     static_assert(std::is_move_constructible<T>::value, "Channel<T> requires a movable T");
 
+    // libuv 状态为 0 或负数。此状态表示节点持有异常，已不再需要通道和载荷。
+    static constexpr int admissionExceptionStatus = 1;
+
     struct SendNode : detail::WaitNode {
-        explicit SendNode(T&& value_) : value{std::move(value_)} {}
+        struct Pending {
+            Channel& channel;
+            T value;
+        };
+        using Failure = std::exception_ptr;
+        union {
+            Pending pending;
+            Failure failure;
+        };
+
+        SendNode(Channel& channel, T&& value) : pending{channel, std::move(value)} {}
         SendNode(SendNode&& other) noexcept(std::is_nothrow_move_constructible<T>::value)
-            : detail::WaitNode{std::move(other)}, value{std::move(other.value)} {}
-        T value;
+            : detail::WaitNode{std::move(other)} {
+            status = other.status;
+            if (status == admissionExceptionStatus)
+                ::new (static_cast<void*>(&failure)) Failure(other.failure);
+            else
+                ::new (static_cast<void*>(&pending)) Pending(std::move(other.pending));
+        }
+        ~SendNode() {
+            if (status == admissionExceptionStatus)
+                failure.~Failure();
+            else
+                pending.~Pending();
+        }
+
+        void failAdmission(std::exception_ptr cause) noexcept {
+            pending.~Pending();
+            ::new (static_cast<void*>(&failure)) Failure(std::move(cause));
+            status = admissionExceptionStatus;
+        }
     };
 
     struct RecvNode : detail::WaitNode {
@@ -106,12 +135,13 @@ template <class T> class Channel {
 
     class SendAwaiter {
       public:
-        SendAwaiter(Channel& channel, T&& value) : channel_{&channel}, node_{std::move(value)} {}
+        SendAwaiter(Channel& channel, T&& value) : node_{channel, std::move(value)} {}
 
         bool await_ready() const noexcept { return false; }
 
         template <class Promise> bool await_suspend(co2::coroutine_handle<Promise> const waiting) {
-            Channel& channel = *channel_;
+            if (node_.status == admissionExceptionStatus) return false;
+            Channel& channel = node_.pending.channel;
             channel.senders_.checkThread();
             co2::stop_token token = ::uvco::detail::co2compat::stopTokenOf(waiting);
             if (token.stop_requested()) {
@@ -123,7 +153,7 @@ template <class T> class Channel {
                 return false;
             }
             if (channel.canSendNow()) {
-                channel.sendNow(std::move(node_.value));
+                channel.sendNow(std::move(node_.pending.value));
                 node_.status = 0;
                 return false;
             }
@@ -134,13 +164,12 @@ template <class T> class Channel {
         Result<void> await_resume() {
             node_.finish();
             if (node_.status == admissionExceptionStatus) {
-                std::rethrow_exception(channel_->takeAdmissionException());
+                std::rethrow_exception(node_.failure);
             }
             return fromStatus(node_.status);
         }
 
       private:
-        Channel* channel_;
         SendNode node_;
     };
 
@@ -196,9 +225,6 @@ template <class T> class Channel {
         }
     }
 
-    // libuv 状态为 0 或负数；正数仅用于把接纳异常交还给对应的 send()。
-    static constexpr int admissionExceptionStatus = 1;
-
     bool canSendNow() const noexcept {
         return senders_.empty() && (not receivers_.empty() || buffer_.size() < capacity_);
     }
@@ -221,20 +247,14 @@ template <class T> class Channel {
             auto& sender = static_cast<SendNode&>(*senders_.front());
             try {
                 // deque 在尾部插入有强保证：移动构造抛异常时容器不变。
-                buffer_.push_back(std::move(sender.value));
+                buffer_.push_back(std::move(sender.pending.value));
                 senders_.wakeFront(0);
             } catch (...) {
-                admissionExceptions_.push_back(std::current_exception());
-                senders_.wakeFront(admissionExceptionStatus);
+                senders_.pop();
+                sender.failAdmission(std::current_exception());
+                senders_.wake(sender, admissionExceptionStatus);
             }
         }
-    }
-
-    std::exception_ptr takeAdmissionException() {
-        UVCO_CONTRACT_CHECK(not admissionExceptions_.empty());
-        std::exception_ptr ep = std::move(admissionExceptions_.front());
-        admissionExceptions_.pop_front();
-        return ep;
     }
 
     // 前置：缓冲非空或有挂起的发送者。先把交付值写入 out，再出队或唤醒发送者。
@@ -242,7 +262,7 @@ template <class T> class Channel {
         if (buffer_.empty()) {
             // 会合（或缓冲恰好被取空）：直接从队首发送者取值。
             auto& sender = static_cast<SendNode&>(*senders_.front());
-            resetResult(out, std::move(sender.value));
+            resetResult(out, std::move(sender.pending.value));
             senders_.wakeFront(0);
             admitQueuedSenders();
             return;
@@ -261,13 +281,9 @@ template <class T> class Channel {
     detail::WaitQueue senders_;
     detail::WaitQueue receivers_;
     std::deque<T> buffer_;
-    std::deque<std::exception_ptr> admissionExceptions_;
     std::size_t capacity_;
     bool closed_ = false;
 };
-
-static_assert(sizeof(Channel<int>::SendAwaiter) <= CO2_AWAIT_STORAGE_SIZE,
-              "Channel::send awaiter must fit the 64-byte slot");
 
 template <class T> constexpr std::size_t Channel<T>::unbounded;
 

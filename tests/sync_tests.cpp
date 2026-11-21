@@ -20,6 +20,9 @@ using uvco::Errc;
 
 namespace {
 
+static_assert(sizeof(void*) != 8 || sizeof(uvco::Channel<int>::SendAwaiter) <= 64,
+              "Channel<int>::send should fit the default 64-bit co2 slot");
+
 long long msSince(Clock::time_point const start) {
     return static_cast<long long>(
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
@@ -1376,10 +1379,12 @@ TEST_CASE("Channel supports move-only values that are not move-assignable") {
 }
 
 
-// Throw when moving a specific payload value. Arm just before the receive so
-// construction/enqueue moves of the same value are not counted. Mutating the
-// source before the throw covers the case where a retried send would deliver
-// a changed payload.
+struct AdmissionError : std::runtime_error {
+    explicit AdmissionError(int id) : std::runtime_error{"admission move failed"}, value{id} {}
+    int value;
+};
+
+// Arm just before receive. Mutating the source models a throwing move that cannot be retried.
 struct StageThrow {
     int value = 0;
     static int throwOnValue;
@@ -1394,7 +1399,7 @@ struct StageThrow {
         if (throwOnValue != 0 && other.value == throwOnValue) {
             other.value = -1;
             threw = true;
-            throw std::runtime_error{"admission move failed"};
+            throw AdmissionError{throwOnValue};
         }
         value = other.value;
         other.value = -1;
@@ -1418,7 +1423,6 @@ auto channelAdmissionRethrowsAndSkipsMutatedPayload(uvco::Loop& loop)
             co2::Task<uvco::Result<void>> tx;
             uvco::detail::RunCompletion txDone{loop};
             bool senderThrew = false;) {
-    CHECK(sizeof(uvco::Channel<int>::SendAwaiter) <= CO2_AWAIT_STORAGE_SIZE);
     CHECK(ch.trySend(StageThrow{1}));
     tx = sendStage(ch, 2);
     uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
@@ -1451,6 +1455,38 @@ CO2_END
 TEST_CASE("Channel: failed admission rethrows in send and does not deliver a mutated value") {
     uvco::Loop loop;
     uvco::run(loop, channelAdmissionRethrowsAndSkipsMutatedPayload(loop));
+}
+
+TEST_CASE("Channel: failed senders keep their own exception when collected in reverse order") {
+    uvco::Loop loop;
+    uvco::Channel<StageThrow> ch{loop, 1};
+    using Send = uvco::Channel<StageThrow>::SendAwaiter;
+    Send sends[] = {ch.send(StageThrow{2}), ch.send(StageThrow{3})};
+    uvco::detail::RunCompletion first{loop}, second{loop};
+    auto failAdmission = [&](Send& send, int value, uvco::detail::RunCompletion& done) {
+        CHECK(ch.trySend(StageThrow{1}));
+        CHECK(send.await_suspend(done.handle()));
+        StageThrow::arm(value);
+        auto received = ch.tryRecv();
+        StageThrow::disarm();
+        CHECK(received && received->value == 1);
+    };
+    failAdmission(sends[0], 2, first);
+    failAdmission(sends[1], 3, second);
+    uvco::drain(loop);
+    CHECK(first.finished && second.finished);
+    auto failureValue = [](Send& send) {
+        try {
+            static_cast<void>(send.await_resume());
+        } catch (AdmissionError const& e) {
+            return e.value;
+        }
+        return 0;
+    };
+    CHECK(failureValue(sends[1]) == 3);
+    CHECK(failureValue(sends[0]) == 2);
+    CHECK(not sends[0].await_suspend(first.handle()));
+    CHECK(failureValue(sends[0]) == 2);
 }
 
 auto channelAdmitNextSenderAfterFailedAdmission(uvco::Loop& loop)

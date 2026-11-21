@@ -33,7 +33,7 @@
 ### Fixed
 - KCP 在把短消息提交到核心、在等待中取消、或 `stop`/`abort` 之后，会释放待发送缓冲的底层分配，空闲会话不再长期持有大块 `capacity`。
 - `SocketAddress::parse` / `ipv4` / `ipv6` 的 `std::string` 重载，以及 `Udp` 的组播 membership / interface / source 字符串，在含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后解析或加入错误的地址。
-- `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符，或超过平台 Unix 套接字路径上限时，返回 `invalid_argument`。libuv 1.46+ 使用 `uv_pipe_bind2` / `uv_pipe_connect2` 加 `UV_PIPE_NO_TRUNCATE`；更早版本（本库最低 1.40）在 Unix 上预先按 `sockaddr_un::sun_path` 校验，避免静默截断后绑到或连到另一个端点。
+- `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符或超过 Unix 套接字路径上限时返回 `invalid_argument`。Unix 在 libuv 1.46+ 启用 `UV_PIPE_NO_TRUNCATE`，旧版为 `sun_path` 的结尾 NUL 预留一字节。Windows 由系统校验管道名，支持 UTF-8 编码超过 256 字节的合法名称。
 - `BufferedReader` 的行扫描计数（测试内部接口）命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
 - `Result<T>` 的拷贝赋值通过复制构造重建值，临时对象再经 `const T&` 放回目标，避免在 `T(T&)` 被删除时选中已删除的构造函数。不再要求 `T` 可移动构造或可赋值。
@@ -41,7 +41,6 @@
 - TTY 在内部 `uv_close` 路径（包括写取消）上会先恢复终端模式。libuv 1.50 自己也会在 close 时恢复 termios，因此回归测试检查的是 `TtyBlock` 记录的 mode，而不是只看 termios。
 - `BufferedReader::readLine` 记住已扫描位置，跨多次 `fill` 时不再从行首重扫。
 - `whenAny` 的 `maxOf` 只计算一次后缀最大值，20 路及以上的 `int` 分支在 Clang 下可以编译。
-- `KcpSession::sendMessage` 在消息超过上限时先拒绝（`EMSGSIZE`），再接受所有权，超长载荷不再留在会话里。
 - `KcpEndpoint::localAddress` 在内部 UDP 因收包错误或 `abort` 已关闭后返回 `bad_descriptor`，不再因访问空 UDP 句柄而中止进程。
 - `Process::wait` 在 `close` 已经发起但子进程尚未退出时立即返回 `aborted`，不再等到进程退出。
 - `queueWork` 在把工作体异常重新抛出时会清空已保存的 `exception_ptr`，复用同一个 awaiter 时（包括下一轮预取消）不会再次抛出上一轮的异常。

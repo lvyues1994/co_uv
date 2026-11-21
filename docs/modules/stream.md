@@ -46,7 +46,7 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 | --- | --- |
 | `Pipe(loop)` | 构造即初始化。 |
 | `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则；初始化失败时返回错误，不接管 fd。 |
-| `bind(path)` / `connect(path)` | 路径含内嵌空字符，或超过平台 Unix 套接字路径上限时，返回 `invalid_argument`，避免 libuv 截断后绑到或连到另一个端点。libuv 1.46+ 使用 `UV_PIPE_NO_TRUNCATE`；更早版本（本库最低 1.40）在 Unix 上预先按 `sockaddr_un::sun_path` 校验。取消 connect 同样关闭整个 Pipe。 |
+| `bind(path)` / `connect(path)` | 内嵌 NUL 返回 `invalid_argument`。Unix 上超长路径也返回 `invalid_argument`。libuv 1.46+ 使用 `UV_PIPE_NO_TRUNCATE`，1.40–1.45 要求路径和结尾 NUL 一起放入 `sockaddr_un::sun_path`。Windows 由系统校验命名管道名。取消 connect 同样关闭整个 Pipe。 |
 | `localName()` / `peerName()` | `Result<string>`。 |
 
 ### Listener 与 BufferedReader
