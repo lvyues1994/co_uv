@@ -7,6 +7,7 @@
 ### Added
 - `DnsResolver()` 空句柄、移动赋值、`isOpen()` / `explicit operator bool()`。空对象上 `resolve()` 返回 `bad_descriptor`，`invalidate()` 为空操作，`cacheSize()` 为 0。移动赋值会释放目标原先的 resolver，并中止其中尚未完成的查询（与析构相同）。
 - `Timer()` 空句柄：`start()` / `tick()` 返回 `bad_descriptor`；查询接口在空对象上返回 0 / false，不崩溃。
+- `KcpSession()` / `KcpStream()` / `KcpEndpoint()` 空句柄：收发、accept 与 `openSession` / `openStream` 返回 `bad_descriptor`；`stats()` / 计数为 0，`abort()` 无效果。有挂起操作时移动赋值仍是契约违规（与其它 Handle 相同）。
 - `Pipe::create(loop)`：与 `Tcp::create` 一样，把 `uv_pipe_init` 失败和分配失败以 `Result` 返回，而不是在构造函数里走契约检查。
 - `uvco::join(JoinHandle&)`：解开 co2 `JoinHandle::join()` 返回的 `optional`；空值（已停止）与 `run()` 一样映射为 `Errc::canceled`。
 - 架构、模块设计、时序图与使用手册（见 [docs/README.md](docs/README.md)），以及可编译的 `examples/`（`UVCO_BUILD_EXAMPLES` 默认随测试打开，并注册为 ctest）。

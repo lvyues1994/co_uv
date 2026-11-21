@@ -65,6 +65,43 @@ CO2_END
 static SocketAddress local() {
     return *SocketAddress::ipv4("127.0.0.1", 0);
 }
+
+auto emptyRecv(KcpSession &s)
+    CO2_BEG(co2::Task<Result<KcpMessage>>,(s),Result<KcpMessage> r{Errc::canceled};) {
+    CO2_AWAIT_SET(r, s.recvMessage());
+    CO2_RETURN(std::move(r));
+}
+CO2_END
+auto emptySend(KcpSession &s, KcpMessage data)
+    CO2_BEG(co2::Task<Result<void>>,(s,data),Result<void> r;) {
+    CO2_AWAIT_SET(r, s.sendMessage(std::move(data)));
+    CO2_RETURN(r);
+}
+CO2_END
+auto emptyDrain(KcpSession &s)
+    CO2_BEG(co2::Task<Result<void>>,(s),Result<void> r;) {
+    CO2_AWAIT_SET(r, s.drain());
+    CO2_RETURN(r);
+}
+CO2_END
+auto emptyRead(KcpStream &s, MutableBuffer b)
+    CO2_BEG(co2::Task<Result<std::size_t>>,(s,b),Result<std::size_t> r{Errc::canceled};) {
+    CO2_AWAIT_SET(r, s.readSome(b));
+    CO2_RETURN(r);
+}
+CO2_END
+auto emptyWrite(KcpStream &s, ConstBuffer b)
+    CO2_BEG(co2::Task<Result<std::size_t>>,(s,b),Result<std::size_t> r{Errc::canceled};) {
+    CO2_AWAIT_SET(r, s.write(b));
+    CO2_RETURN(r);
+}
+CO2_END
+auto emptyAccept(KcpEndpoint &e)
+    CO2_BEG(co2::Task<Result<KcpIncoming>>,(e),Result<KcpIncoming> r{Errc::canceled};) {
+    CO2_AWAIT_SET(r, e.acceptPeer());
+    CO2_RETURN(std::move(r));
+}
+CO2_END
 TEST_CASE("KCP real UDP message roundtrip and drain") {
     Loop loop;
     auto a = KcpEndpoint::create(loop, local()), b = KcpEndpoint::create(loop, local());
@@ -337,6 +374,62 @@ TEST_CASE("KCP repeated shutdown leaks no descriptors") {
     }
 }
 #endif
+
+
+TEST_CASE("KCP default constructs empty and can be move-assigned") {
+    Loop loop;
+    KcpEndpoint ep;
+    KcpSession sess;
+    KcpStream stream;
+    CHECK(not ep.isOpen());
+    CHECK(not sess.isOpen());
+    CHECK(not stream.isOpen());
+    CHECK(not static_cast<bool>(ep));
+    CHECK(not static_cast<bool>(sess));
+    CHECK(not static_cast<bool>(stream));
+    CHECK(ep.sessionCount() == 0);
+    CHECK(ep.candidateCount() == 0);
+    CHECK(ep.localAddress().error() == Errc::bad_descriptor);
+    CHECK(ep.openSession(local(), 1).error() == Errc::bad_descriptor);
+    CHECK(ep.openStream(local(), 1).error() == Errc::bad_descriptor);
+    CHECK(ep.openSession(KcpIncoming{}, {}).error() == Errc::bad_descriptor);
+    CHECK(ep.openStream(KcpIncoming{}, {}).error() == Errc::bad_descriptor);
+    sess.abort();
+    stream.abort();
+    CHECK(sess.stats().queuedPackets == 0);
+    CHECK(sess.stats().explicitFlushes == 0);
+    CHECK(stream.stats().queuedPackets == 0);
+    auto const recvd = run(loop, emptyRecv(sess));
+    CHECK(not recvd && recvd.error() == Errc::bad_descriptor);
+    auto const sent = run(loop, emptySend(sess, KcpMessage(4, 'x')));
+    CHECK(not sent && sent.error() == Errc::bad_descriptor);
+    auto const drained = run(loop, emptyDrain(sess));
+    CHECK(not drained && drained.error() == Errc::bad_descriptor);
+    char buf[4]{};
+    auto const nread = run(loop, emptyRead(stream, buffer(buf, sizeof buf)));
+    CHECK(not nread && nread.error() == Errc::bad_descriptor);
+    auto const nwrite = run(loop, emptyWrite(stream, ConstBuffer{"abcd", 4}));
+    CHECK(not nwrite && nwrite.error() == Errc::bad_descriptor);
+    auto const accepted = run(loop, emptyAccept(ep));
+    CHECK(not accepted && accepted.error() == Errc::bad_descriptor);
+
+    auto created = KcpEndpoint::create(loop, local());
+    CHECK(created);
+    ep = std::move(*created);
+    CHECK(ep.isOpen());
+    CHECK(not created->isOpen());
+    CHECK(ep.localAddress());
+    auto peer = KcpEndpoint::create(loop, local());
+    CHECK(peer);
+    auto opened = ep.openSession(*peer->localAddress(), 7);
+    CHECK(opened);
+    sess = std::move(*opened);
+    CHECK(sess.isOpen());
+    CHECK(not opened->isOpen());
+    static_cast<void>(sess.close());
+    static_cast<void>(ep.close());
+    static_cast<void>(peer->close());
+}
 
 #ifdef UVCO_TEST_KCP_PENDING_SENDS
 TEST_CASE(

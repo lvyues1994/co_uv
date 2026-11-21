@@ -19,6 +19,7 @@
 | `CoreOptions` | 默认 MTU 1200、消息上限 64KiB、发送窗 128、接收窗 128、interval 20ms、fastResend 2、拥塞控制开。`turbo()` 把 interval 调到 10 并关闭拥塞控制。 |
 | `KcpCore::create(conv, options, sink)` | 纯同步核，供确定性测试或自管 I/O。 |
 | `KcpEndpoint::create(loop, bind, options = {})` | 共享 UDP 端点。`KcpEndpointOptions` 含 mtu、packetLimit、sessionLimit、是否 accept、候选限制与 TTL。 |
+| `KcpSession()` / `KcpStream()` / `KcpEndpoint()` | 空句柄（`isOpen()` 为 false），可作为帧局部变量的初值。收发、`acceptPeer()`、`openSession` / `openStream` 返回 `Errc::bad_descriptor`；计数与 `stats()` 为 0；`abort()` 无效果。有挂起操作时移动赋值仍是契约违规。 |
 | `openSession(peer, conv, options)` / `openStream(...)` | 主动打开。stream API 会把 `core.stream=true`。同一 peer+conv 不能重复打开（`EADDRINUSE`）。 |
 | `acceptPeer()` | `Result<KcpIncoming>`。仅当 `options.accept==true`。主动拉取未知 conv 的首包。 |
 | `openSession(incoming, options)` / `openStream(incoming, …)` | 把 candidate 升级为会话，并把首包喂进核心。incoming 只能用一次，且须属于该 endpoint、未过期。 |
@@ -31,6 +32,7 @@
 - **完成**：`sendMessage` 在通过背压并交给核心后完成（不是对端 ACK）。`drain` 等到输出队列与核心缓冲清空或会话失败。`recvMessage` 交付一条完整应用消息。
 - **取消**：收发等待可取消，为 `canceled`。取消不自动等价于协议 FIN（KCP 没有 FIN）。
 - **关闭**：`close()` / `abort` / `~Loop` 中止挂起操作为 `aborted` 或指定错误。endpoint 关闭会停掉收发泵并关闭底层 UDP。
+- **空句柄**：默认构造的 session / stream / endpoint 未持有控制块。对其操作不崩溃，结果与已关闭句柄一致（`bad_descriptor` 或空查询结果）。
 - **背压**：超过硬限制或持续拥塞保护触发时发送失败；高低水位控制何时挂起/唤醒发送者。
 - **时钟**：由 runtime 用 `uv_hrtime` 转毫秒后传入 `ikcp_update`/`ikcp_check`，再预约下一次 Timer。丢包后即使没有收包事件也会重传。
 

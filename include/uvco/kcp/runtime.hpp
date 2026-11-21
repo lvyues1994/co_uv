@@ -909,11 +909,16 @@ inline void KcpEndpointBlock::stop(Errc error) noexcept {
 
 class KcpAcceptAwaiter {
   public:
-    explicit KcpAcceptAwaiter(KcpEndpointBlock &e) noexcept : endpoint_{&e} {}
+    explicit KcpAcceptAwaiter(KcpEndpointBlock *e) noexcept : endpoint_{e} {}
+    explicit KcpAcceptAwaiter(KcpEndpointBlock &e) noexcept : KcpAcceptAwaiter{&e} {}
     bool await_ready() const noexcept {
         return false;
     }
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
+        if (static_cast<KcpEndpointBlock *>(endpoint_) == nullptr) {
+            error_ = Errc::bad_descriptor;
+            return false;
+        }
         owned_ = endpoint_->beginAccept(h, co2compat::stopTokenOf(h), error_);
         return owned_;
     }
@@ -930,11 +935,16 @@ class KcpAcceptAwaiter {
 };
 class KcpReceiveAwaiter {
   public:
-    explicit KcpReceiveAwaiter(KcpSessionBlock &s) noexcept : session_{&s} {}
+    explicit KcpReceiveAwaiter(KcpSessionBlock *s) noexcept : session_{s} {}
+    explicit KcpReceiveAwaiter(KcpSessionBlock &s) noexcept : KcpReceiveAwaiter{&s} {}
     bool await_ready() const noexcept {
         return false;
     }
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
+        if (static_cast<KcpSessionBlock *>(session_) == nullptr) {
+            error_ = Errc::bad_descriptor;
+            return false;
+        }
         owned_ = session_->beginReceive(h, co2compat::stopTokenOf(h), error_);
         return owned_;
     }
@@ -951,14 +961,20 @@ class KcpReceiveAwaiter {
 };
 class KcpSendAwaiter {
   public:
+    KcpSendAwaiter(KcpSessionBlock *s, KcpMessage data) noexcept
+        : session_{s}, data_{std::move(data)} {}
     KcpSendAwaiter(KcpSessionBlock &s, KcpMessage data) noexcept
-        : session_{&s}, data_{std::move(data)} {}
+        : KcpSendAwaiter{&s, std::move(data)} {}
     KcpSendAwaiter(KcpSendAwaiter &&) noexcept = default;
     KcpSendAwaiter(KcpSendAwaiter const &) = delete;
     bool await_ready() const noexcept {
         return false;
     }
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
+        if (static_cast<KcpSessionBlock *>(session_) == nullptr) {
+            error_ = Errc::bad_descriptor;
+            return false;
+        }
         owned_ = session_->beginSend(h, co2compat::stopTokenOf(h), std::move(data_), error_);
         return owned_;
     }
@@ -976,11 +992,16 @@ class KcpSendAwaiter {
 };
 class KcpDrainAwaiter {
   public:
-    explicit KcpDrainAwaiter(KcpSessionBlock &s) noexcept : session_{&s} {}
+    explicit KcpDrainAwaiter(KcpSessionBlock *s) noexcept : session_{s} {}
+    explicit KcpDrainAwaiter(KcpSessionBlock &s) noexcept : KcpDrainAwaiter{&s} {}
     bool await_ready() const noexcept {
         return false;
     }
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
+        if (static_cast<KcpSessionBlock *>(session_) == nullptr) {
+            error_ = Errc::bad_descriptor;
+            return false;
+        }
         owned_ = session_->beginDrain(h, co2compat::stopTokenOf(h), error_);
         return owned_;
     }
@@ -997,11 +1018,16 @@ class KcpDrainAwaiter {
 };
 class KcpReadAwaiter {
   public:
-    KcpReadAwaiter(KcpSessionBlock &s, MutableBuffer b) noexcept : session_{&s}, buffer_{b} {}
+    KcpReadAwaiter(KcpSessionBlock *s, MutableBuffer b) noexcept : session_{s}, buffer_{b} {}
+    KcpReadAwaiter(KcpSessionBlock &s, MutableBuffer b) noexcept : KcpReadAwaiter{&s, b} {}
     bool await_ready() const noexcept {
         return false;
     }
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
+        if (static_cast<KcpSessionBlock *>(session_) == nullptr) {
+            error_ = Errc::bad_descriptor;
+            return false;
+        }
         owned_ = session_->beginRead(h, co2compat::stopTokenOf(h), buffer_, error_);
         return owned_;
     }
@@ -1019,11 +1045,16 @@ class KcpReadAwaiter {
 };
 class KcpWriteAwaiter {
   public:
-    KcpWriteAwaiter(KcpSessionBlock &s, ConstBuffer b) noexcept : session_{&s}, buffer_{b} {}
+    KcpWriteAwaiter(KcpSessionBlock *s, ConstBuffer b) noexcept : session_{s}, buffer_{b} {}
+    KcpWriteAwaiter(KcpSessionBlock &s, ConstBuffer b) noexcept : KcpWriteAwaiter{&s, b} {}
     bool await_ready() const noexcept {
         return false;
     }
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
+        if (static_cast<KcpSessionBlock *>(session_) == nullptr) {
+            error_ = Errc::bad_descriptor;
+            return false;
+        }
         auto token = co2compat::stopTokenOf(h);
         auto ready = session_->checkSender(token);
         if (!ready) {
@@ -1069,20 +1100,24 @@ class KcpSession : public detail::Handle<detail::KcpSessionBlock> {
     explicit KcpSession(detail::KcpSessionBlock *block) noexcept : Handle{block} {}
 
   public:
+    KcpSession() noexcept = default; // 空句柄（isOpen() == false）
     detail::KcpSendAwaiter sendMessage(KcpMessage message) {
-        return {block(), std::move(message)};
+        return isOpen() ? detail::KcpSendAwaiter{block(), std::move(message)}
+                        : detail::KcpSendAwaiter{nullptr, std::move(message)};
     }
     detail::KcpReceiveAwaiter recvMessage() noexcept {
-        return detail::KcpReceiveAwaiter{block()};
+        return isOpen() ? detail::KcpReceiveAwaiter{block()}
+                        : detail::KcpReceiveAwaiter{nullptr};
     }
     detail::KcpDrainAwaiter drain() noexcept {
-        return detail::KcpDrainAwaiter{block()};
+        return isOpen() ? detail::KcpDrainAwaiter{block()} : detail::KcpDrainAwaiter{nullptr};
     }
     KcpSessionStats stats() const noexcept {
-        return block().stats();
+        return isOpen() ? block().stats() : KcpSessionStats{};
     }
     void abort(Errc reason = Errc::aborted) noexcept {
-        block().stop(reason);
+        if (isOpen())
+            block().stop(reason);
     }
 };
 class KcpStream : public detail::Handle<detail::KcpSessionBlock> {
@@ -1090,26 +1125,31 @@ class KcpStream : public detail::Handle<detail::KcpSessionBlock> {
     explicit KcpStream(detail::KcpSessionBlock *block) noexcept : Handle{block} {}
 
   public:
+    KcpStream() noexcept = default; // 空句柄（isOpen() == false）
     detail::KcpReadAwaiter readSome(MutableBuffer buffer) noexcept {
-        return {block(), buffer};
+        return isOpen() ? detail::KcpReadAwaiter{block(), buffer}
+                        : detail::KcpReadAwaiter{nullptr, buffer};
     }
     detail::KcpWriteAwaiter write(ConstBuffer buffer) noexcept {
-        return {block(), buffer};
+        return isOpen() ? detail::KcpWriteAwaiter{block(), buffer}
+                        : detail::KcpWriteAwaiter{nullptr, buffer};
     }
     detail::KcpDrainAwaiter drain() noexcept {
-        return detail::KcpDrainAwaiter{block()};
+        return isOpen() ? detail::KcpDrainAwaiter{block()} : detail::KcpDrainAwaiter{nullptr};
     }
     KcpSessionStats stats() const noexcept {
-        return block().stats();
+        return isOpen() ? block().stats() : KcpSessionStats{};
     }
     void abort(Errc reason = Errc::aborted) noexcept {
-        block().stop(reason);
+        if (isOpen())
+            block().stop(reason);
     }
 };
 class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
     explicit KcpEndpoint(detail::KcpEndpointBlock *block) noexcept : Handle{block} {}
 
   public:
+    KcpEndpoint() noexcept = default; // 空句柄（isOpen() == false）
     static Result<KcpEndpoint> create(Loop &loop, SocketAddress bind,
                                       KcpEndpointOptions options = {}) {
         if (options.mtu < 50 || options.mtu > 65507 || options.packetLimit == 0 ||
@@ -1144,18 +1184,22 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
         return KcpEndpoint{raw};
     }
     Result<SocketAddress> localAddress() const noexcept {
+        if (not isOpen())
+            return Errc::bad_descriptor;
         return block().udp().localAddress();
     }
     std::size_t sessionCount() const noexcept {
-        return block().sessionCount();
+        return isOpen() ? block().sessionCount() : 0;
     }
     std::size_t candidateCount() noexcept {
-        return block().candidateCount();
+        return isOpen() ? block().candidateCount() : 0;
     }
     detail::KcpAcceptAwaiter acceptPeer() noexcept {
-        return detail::KcpAcceptAwaiter{block()};
+        return isOpen() ? detail::KcpAcceptAwaiter{block()} : detail::KcpAcceptAwaiter{nullptr};
     }
     Result<KcpSession> openSession(KcpIncoming &&incoming, KcpSessionOptions options = {}) {
+        if (not isOpen())
+            return Errc::bad_descriptor;
         if (!validIncoming(incoming, options, false))
             return Errc::invalid_argument;
         auto session = openSession(incoming.peer, incoming.conv, options);
@@ -1167,6 +1211,8 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
         return std::move(*session);
     }
     Result<KcpStream> openStream(KcpIncoming &&incoming, KcpSessionOptions options = {}) {
+        if (not isOpen())
+            return Errc::bad_descriptor;
         if (!validIncoming(incoming, options, true))
             return Errc::invalid_argument;
         auto stream = openStream(incoming.peer, incoming.conv, options);
@@ -1179,6 +1225,8 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
     }
     Result<KcpSession> openSession(SocketAddress peer, std::uint32_t conv,
                                    KcpSessionOptions options = {}) {
+        if (not isOpen())
+            return Errc::bad_descriptor;
         if (options.core.stream)
             return Errc::invalid_argument;
         auto result = openBlock(peer, conv, options);
@@ -1188,6 +1236,8 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
     }
     Result<KcpStream> openStream(SocketAddress peer, std::uint32_t conv,
                                  KcpSessionOptions options = {}) {
+        if (not isOpen())
+            return Errc::bad_descriptor;
         options.core.stream = true;
         auto result = openBlock(peer, conv, options);
         if (!result)
