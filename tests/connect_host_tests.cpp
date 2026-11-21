@@ -124,4 +124,9 @@ TEST_CASE("HE retains a retryable family DNS error over the other family NONAME"
  auto r=uvco::run(loop,uvco::connect(loop,resolver,"fixture.test",80));CHECK(!r);CHECK(r.error()==static_cast<uvco::Errc>(UV_EAI_AGAIN));
  }
 }
+TEST_CASE("connect with an empty DnsResolver returns bad_descriptor") {
+ uvco::Loop loop;uvco::DnsResolver resolver;
+ auto r=uvco::run(loop,uvco::connect(loop,resolver,"127.0.0.1",1));
+ CHECK(not r);CHECK(r.error()==uvco::Errc::bad_descriptor);
+}
 UVCO_TEST_MAIN

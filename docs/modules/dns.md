@@ -19,7 +19,7 @@
 | `resolver.resolve(host, service = {}, hints = {})` | 与 getaddrinfo 同类结果；缓存命中时不发请求。 |
 | `invalidate()` / `cacheSize()` / `close()` | 清缓存、查询、关闭。 |
 | `ConnectOptions` | 含可选 `addressPolicy`：在各族系统顺序内排序，协调器只做族间交错，不是完整 RFC 6724。 |
-| `connect(loop, resolver, host, port, options = {})` | `Task<Result<Tcp>>`。 |
+| `connect(loop, resolver, host, port, options = {})` | `Task<Result<Tcp>>`。空的 `DnsResolver` 返回 `bad_descriptor`。 |
 
 ## 语义
 

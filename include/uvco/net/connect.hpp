@@ -336,6 +336,8 @@ inline auto connect(Loop &loop, DnsResolver &resolver, std::string host, std::ui
                     ConnectOptions options = {})
     CO2_BEG(co2::Task<Result<Tcp>>,(loop,resolver,host,port,options),
     detail::ConnectRaceState state{loop,resolver,std::move(options)};co2::stop_token token;Result<SocketAddress> numeric{Errc::invalid_argument};) {
+    if (not resolver.isOpen())
+        CO2_RETURN(Errc::bad_descriptor);
     if (&resolver.loop() != &loop || host.find('\0') != std::string::npos ||
         state.options.maxConcurrent == 0 || state.options.maxConcurrent > 64 ||
         state.options.minimumDelay < std::chrono::milliseconds{10} ||
