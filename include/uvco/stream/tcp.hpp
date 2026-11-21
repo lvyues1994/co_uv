@@ -99,10 +99,11 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
     // Ownership transfers only on success. On failure caller retains fd;
     // native open may still have changed descriptor flags (e.g. nonblocking).
     static Result<Tcp> open(Loop& loop, uv_os_sock_t fd) {
-        Tcp stream{loop};
-        int const status=uv_tcp_open(stream.raw(),fd);
-        if(status<0)return static_cast<Errc>(status);
-        return Result<Tcp>{std::move(stream)};
+        auto stream = create(loop);
+        if (not stream) return stream.error();
+        int const status = uv_tcp_open(stream->raw(), fd);
+        if (status < 0) return static_cast<Errc>(status);
+        return stream;
     }
 
     // flags：例如 UV_TCP_IPV6ONLY。

@@ -102,14 +102,23 @@ class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
   public:
     Pipe() noexcept = default; // 空句柄
     explicit Pipe(Loop& loop) : Base{new detail::PipeBlock{loop}} {}
+    static Result<Pipe> create(Loop& loop) {
+        std::unique_ptr<detail::PipeBlock> block;
+        try { block.reset(new detail::PipeBlock{loop, false}); }
+        catch (std::bad_alloc const&) { return Errc::no_memory; }
+        int const status = block->init();
+        if (status < 0) return static_cast<Errc>(status);
+        return Pipe{block.release()};
+    }
 
     // Ownership transfers only on success. On failure caller retains fd;
     // native open may still have changed descriptor flags (e.g. nonblocking).
     static Result<Pipe> open(Loop& loop, uv_file fd) {
-        Pipe stream{loop};
-        int const status=uv_pipe_open(stream.raw(),fd);
-        if(status<0)return static_cast<Errc>(status);
-        return Result<Pipe>{std::move(stream)};
+        auto stream = create(loop);
+        if (not stream) return stream.error();
+        int const status = uv_pipe_open(stream->raw(), fd);
+        if (status < 0) return static_cast<Errc>(status);
+        return stream;
     }
 
     Result<void> bind(std::string const& path) noexcept {

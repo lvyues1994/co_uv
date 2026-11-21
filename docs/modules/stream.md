@@ -32,7 +32,7 @@
 | 名称 | 说明 |
 | --- | --- |
 | `Tcp(loop)` / `Tcp::create(loop)` | 只可移动。地址必须是数字 IP。 |
-| `Tcp::open(loop, uv_os_sock_t)` | 成功才移交 fd；失败由调用者关闭。类型必须正确且未被其他句柄拥有。 |
+| `Tcp::open(loop, uv_os_sock_t)` | 先 `create()`，成功才移交 fd；失败由调用者关闭。类型必须正确且未被其他句柄拥有。 |
 | `bind(address, flags=0)` | 绑定。 |
 | `connect(address)` | `Result<void>`。取消会**关闭整个 Tcp**，之后操作返回 `bad_descriptor`。 |
 | `setNoDelay` / `setKeepAlive` | TCP 选项。 |
@@ -44,8 +44,8 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 
 | 名称 | 说明 |
 | --- | --- |
-| `Pipe(loop)` | 构造即初始化。无 `create` 工厂（构造失败走契约检查）。 |
-| `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则。 |
+| `Pipe(loop)` / `Pipe::create(loop)` | 构造即初始化；`create` 在 `uv_pipe_init` 或分配失败时返回错误。 |
+| `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则；先 `create()`，失败不接管 fd。 |
 | `bind(path)` / `connect(path)` | 取消 connect 同样关闭整个 Pipe。 |
 | `localName()` / `peerName()` | `Result<string>`。 |
 
