@@ -68,6 +68,7 @@ class PipeConnectAwaiter final : public ConnectAwaiterBase<PipeConnectAwaiter> {
         : ConnectAwaiterBase{block}, path_{std::move(path)} {}
 
     int startOp(uv_connect_t* const req) noexcept {
+        if (path_.find('\0') != std::string::npos) return UV_EINVAL;
         // uv_pipe_connect 的错误总是经回调（下一次迭代）报告。
         uv_pipe_connect(req, static_cast<PipeBlock*>(static_cast<StreamBlock*>(block_))->pipe(), path_.c_str(),
                         &PipeConnectAwaiter::onDone);
@@ -122,6 +123,7 @@ class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
     }
 
     Result<void> bind(std::string const& path) noexcept {
+        if (path.find('\0') != std::string::npos) return Errc::invalid_argument;
         return fromStatus(uv_pipe_bind(raw(), path.c_str()));
     }
 

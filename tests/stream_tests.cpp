@@ -415,6 +415,17 @@ TEST_CASE("Tcp/Pipe: connect refused / missing path") {
     CHECK(not r && r.error() == Errc::no_such_file);
 }
 
+TEST_CASE("Pipe: bind and connect reject paths with an embedded NUL") {
+    uvco::Loop loop;
+    std::string const path = pipePath("nulbase") + '\0' + "suffix.sock";
+    Pipe server{loop};
+    Result<void> b = server.bind(path);
+    CHECK(not b && b.error() == Errc::invalid_argument);
+    Pipe client{loop};
+    Result<void> r = uvco::run(loop, connectOnce(client, path));
+    CHECK(not r && r.error() == Errc::invalid_argument);
+}
+
 // ---------------------------------------------------------------- 取消
 
 auto readTimeout(uvco::Loop& loop, Tcp& server, Tcp& client, Tcp& conn)

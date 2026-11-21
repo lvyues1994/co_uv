@@ -30,6 +30,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后绑到或连到错误的路径。
 - `BufferedReader::lineScanBytes()` 命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
 - `Result<T>` 的拷贝赋值通过复制构造重建值，不再要求 `T` 可移动构造；也不再要求 `T` 可赋值。

@@ -46,7 +46,7 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 | --- | --- |
 | `Pipe(loop)` / `Pipe::create(loop)` | 构造即初始化；`create` 在 `uv_pipe_init` 或分配失败时返回错误。 |
 | `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则；先 `create()`，失败不接管 fd。 |
-| `bind(path)` / `connect(path)` | 取消 connect 同样关闭整个 Pipe。 |
+| `bind(path)` / `connect(path)` | 路径含内嵌空字符时返回 `invalid_argument`。取消 connect 同样关闭整个 Pipe。 |
 | `localName()` / `peerName()` | `Result<string>`。 |
 
 ### Listener 与 BufferedReader
