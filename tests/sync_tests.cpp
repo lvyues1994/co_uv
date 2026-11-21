@@ -1109,6 +1109,157 @@ TEST_CASE("runUntil: a stop cancels the operation -> ECANCELED; otherwise the va
     }
 }
 
+struct ThrowOnCopyOrMove {
+    // movesUntilThrow < 0: never throw. 0: throw on the next move (one-shot, then disable).
+    // n > 0: allow n successful moves, then throw once.
+    static int movesUntilThrow;
+    static bool failCopy;
+    int value = 0;
+    explicit ThrowOnCopyOrMove(int const v = 0) noexcept : value{v} {}
+    ThrowOnCopyOrMove(ThrowOnCopyOrMove const& other) : value{other.value} {
+        if (failCopy) throw std::runtime_error{"copy failed"};
+    }
+    ThrowOnCopyOrMove(ThrowOnCopyOrMove&& other) {
+        if (movesUntilThrow == 0) {
+            movesUntilThrow = -1;
+            throw std::runtime_error{"move failed"};
+        }
+        if (movesUntilThrow > 0) --movesUntilThrow;
+        value = other.value;
+        other.value = -1;
+    }
+    ThrowOnCopyOrMove& operator=(ThrowOnCopyOrMove&& other) {
+        if (this == &other) return *this;
+        if (movesUntilThrow == 0) {
+            movesUntilThrow = -1;
+            throw std::runtime_error{"move failed"};
+        }
+        if (movesUntilThrow > 0) --movesUntilThrow;
+        value = other.value;
+        other.value = -1;
+        return *this;
+    }
+    ThrowOnCopyOrMove& operator=(ThrowOnCopyOrMove const& other) {
+        if (failCopy) throw std::runtime_error{"copy failed"};
+        value = other.value;
+        return *this;
+    }
+};
+int ThrowOnCopyOrMove::movesUntilThrow = -1;
+bool ThrowOnCopyOrMove::failCopy = false;
+
+auto recvThrowing(uvco::Channel<ThrowOnCopyOrMove>& ch)
+    CO2_BEG(co2::Task<uvco::Result<int>>, (ch), uvco::Result<ThrowOnCopyOrMove> v;) {
+    CO2_AWAIT_SET(v, ch.recv());
+    if (not v) CO2_RETURN(uvco::Result<int>{v.error()});
+    CO2_RETURN(uvco::Result<int>{v->value});
+}
+CO2_END
+
+auto sendThrowing(uvco::Channel<ThrowOnCopyOrMove>& ch, int value)
+    CO2_BEG(co2::Task<uvco::Result<void>>, (ch, value), uvco::Result<void> r;) {
+    CO2_AWAIT_SET(r, ch.send(ThrowOnCopyOrMove{value}));
+    CO2_RETURN(r);
+}
+CO2_END
+
+auto channelExceptionSafety(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<ThrowOnCopyOrMove> ch0{loop, 0};
+            uvco::Channel<ThrowOnCopyOrMove> ch1{loop, 1};
+            co2::Task<uvco::Result<int>> rx;
+            co2::Task<uvco::Result<void>> tx;
+            uvco::detail::RunCompletion rxDone{loop};
+            uvco::detail::RunCompletion txDone{loop};
+            uvco::detail::RunCompletion txDone2{loop};
+            bool threw;) {
+    // 1. sendNow throws while a receiver is queued: the receiver must stay queued.
+    rx = recvThrowing(ch0);
+    uvco::detail::co2compat::TaskAccess::start(rx, rxDone.handle(), {});
+    CHECK(not rxDone.finished);
+    threw = false;
+    ThrowOnCopyOrMove::failCopy = true;
+    try {
+        ThrowOnCopyOrMove const sample{7};
+        static_cast<void>(ch0.trySend(sample));
+    } catch (std::runtime_error const&) {
+        threw = true;
+    }
+    ThrowOnCopyOrMove::failCopy = false;
+    CHECK(threw);
+    CHECK(not rxDone.finished);
+    CHECK(ch0.trySend(ThrowOnCopyOrMove{42}));
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(rxDone.finished);
+    {
+        auto r = uvco::detail::co2compat::TaskAccess::takeResult(rx);
+        CHECK(r && *r == 42);
+    }
+
+    // 2. recvNow on an empty buffer throws after popping the sender: sender must stay queued.
+    tx = sendThrowing(ch0, 7);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
+    CHECK(not txDone.finished);
+    threw = false;
+    ThrowOnCopyOrMove::movesUntilThrow = 0;
+    try {
+        static_cast<void>(ch0.tryRecv());
+    } catch (std::runtime_error const&) {
+        threw = true;
+    }
+    ThrowOnCopyOrMove::movesUntilThrow = -1;
+    CHECK(threw);
+    CHECK(not txDone.finished);
+    {
+        auto got = ch0.tryRecv();
+        CHECK(got && got->value == 7);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone.finished);
+    {
+        auto sr = uvco::detail::co2compat::TaskAccess::takeResult(tx);
+        CHECK(sr);
+    }
+
+    // 3. recvNow: first move (sender into buffer) succeeds, second move (front into
+    // Result) throws. The sender's pushed value must be restored, not destroyed.
+    // Current/review2 pop_back()-only catch yields 1 then -1.
+    CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
+    tx = sendThrowing(ch1, 2);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone2.handle(), {});
+    CHECK(not txDone2.finished);
+    threw = false;
+    ThrowOnCopyOrMove::movesUntilThrow = 1; // allow push_back, throw on Result{front}
+    try {
+        static_cast<void>(ch1.tryRecv());
+    } catch (std::runtime_error const&) {
+        threw = true;
+    }
+    ThrowOnCopyOrMove::movesUntilThrow = -1;
+    CHECK(threw);
+    CHECK(not txDone2.finished);
+    CHECK(ch1.size() == 1U);
+    {
+        auto first = ch1.tryRecv();
+        CHECK(first && first->value == 1);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone2.finished);
+    {
+        auto sr = uvco::detail::co2compat::TaskAccess::takeResult(tx);
+        CHECK(sr);
+    }
+    {
+        auto second = ch1.tryRecv();
+        CHECK(second && second->value == 2);
+    }
+}
+CO2_END
+
+TEST_CASE("Channel: throwing transfer in sendNow/recvNow does not orphan queued waiters") {
+    uvco::Loop loop;
+    uvco::run(loop, channelExceptionSafety(loop));
+}
+
 
 } // namespace
 

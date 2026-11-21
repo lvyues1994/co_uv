@@ -177,12 +177,12 @@ template <class T> class Channel {
         return not receivers_.empty() || buffer_.size() < capacity_;
     }
 
-    // 前置：canSendNow()。
+    // 前置：canSendNow()。先完成可能抛异常的构造/移动，再出队唤醒，避免孤立等待者。
     template <class U> void sendNow(U&& value) {
         if (not receivers_.empty()) {
-            auto& receiver = static_cast<RecvNode&>(receivers_.pop());
+            auto& receiver = static_cast<RecvNode&>(*receivers_.front());
             receiver.result = Result<T>{T(std::forward<U>(value))};
-            receivers_.wake(receiver, 0);
+            receivers_.wakeFront(0);
             return;
         }
         buffer_.emplace_back(std::forward<U>(value));
@@ -192,18 +192,30 @@ template <class T> class Channel {
     Result<T> recvNow() {
         if (buffer_.empty()) {
             // 会合（或缓冲恰好被取空）：直接从队首发送者取值。
-            auto& sender = static_cast<SendNode&>(senders_.pop());
+            auto& sender = static_cast<SendNode&>(*senders_.front());
             Result<T> result{std::move(sender.value)};
-            senders_.wake(sender, 0);
+            senders_.wakeFront(0);
             return result;
+        }
+        // 先把队首发送者的值补进缓冲，再取出原来的队首。这样 Result 构造抛异常时
+        // 可以把发送者的值移回去，既不丢元素也不孤立等待者。
+        // 在 pop_front 之前检查 size() <= capacity_，等价于原先先弹出后再 size() < capacity_。
+        if (not senders_.empty() && buffer_.size() <= capacity_) {
+            auto& sender = static_cast<SendNode&>(*senders_.front());
+            buffer_.push_back(std::move(sender.value));
+            try {
+                Result<T> result{std::move(buffer_.front())};
+                buffer_.pop_front();
+                senders_.wakeFront(0);
+                return result;
+            } catch (...) {
+                sender.value = std::move(buffer_.back());
+                buffer_.pop_back();
+                throw;
+            }
         }
         Result<T> result{std::move(buffer_.front())};
         buffer_.pop_front();
-        if (not senders_.empty() && buffer_.size() < capacity_) {
-            auto& sender = static_cast<SendNode&>(senders_.pop());
-            buffer_.push_back(std::move(sender.value));
-            senders_.wake(sender, 0);
-        }
         return result;
     }
 

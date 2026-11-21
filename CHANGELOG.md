@@ -17,6 +17,9 @@
 - CMake install/export、消费者检查、Linux CI 与实验 macOS/Windows jobs。
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
+### Fixed
+- Channel `sendNow` / `recvNow` 在值的构造或移动抛异常时不再把已出队的等待者孤立；若把发送者的值补进缓冲后、取出队首时抛异常，会把该值移回发送者，避免丢元素。
+
 ### Changed
 - BufferedReader 与 KcpEndpointBlock 的泵函数改为 CO2_BEG_MEMBER 成员协程，去掉静态 *Task/self 转接；公开行为不变。
 - ReqAwaiter 不再提供 `operator_co_await() &` 包装：左值等待改由 co2 就地完成；`find_package(co2)` 需通过能力探测（当前要求 cb51fc2 或更新）。公开等待语义不变。
