@@ -26,6 +26,7 @@
 - `Tcp::setKeepAlive` 在延迟超过 `unsigned` 上限时返回 `invalid_argument`，不再静默截断成一个较小的成功值。
 - `fs::writeFile` 在某次写入成功返回 0 字节时返回 `UV_EIO`，避免在 `done < size` 的循环里空转。
 - `DnsResolver` 在 `subscribe()` 入口把查询 key 的 epoch 刷新为当前代次，因此 `resolve()` 构造与实际等待之间发生的 `invalidate()` 仍能命中并写入新代缓存。
+- `writeFile` 的零字节回归测试改为在 `UVCO_TEST_DIR_PARENT` 下 `uv_fs_mkdtemp`，不再硬编码构建机路径，并断言确实走到了注入的 0 字节写入。
 
 ### Changed
 - BufferedReader 与 KcpEndpointBlock 的泵函数改为 CO2_BEG_MEMBER 成员协程，去掉静态 *Task/self 转接；公开行为不变。
