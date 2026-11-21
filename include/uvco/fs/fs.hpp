@@ -29,6 +29,8 @@
 //     （Spec::project），再 uv_fs_req_cleanup，最后恢复等待者——请求体在任何路径上都会被清理；
 //   - 取消（stop_token）是尽力而为：uv_cancel 只能撤下还没被线程池取走的请求；已在执行的
 //     请求（以及交给 io_uring 的请求，uv_cancel 返回 EBUSY）会照常完成；
+//   - 路径（含 rename/copyfile 的源和目标，以及 mkstemp/mkdtemp 的模板）若含内嵌
+//     '\0'，在提交给 libuv 之前返回 UV_EINVAL，避免 c_str() 截断后误改已有文件；
 //   - 迟到的取消：请求成功完成但取消已经请求过时，产生资源的操作（open / mkstemp / mkdtemp）
 //     由 Spec::release 同步释放资源（关闭 fd、删除临时文件 / 目录），结果报 Errc::canceled，
 //     不泄漏。不产生资源的操作照常报告真实结果（副作用已经发生，如 unlink）。
@@ -84,6 +86,16 @@ inline uv_buf_t toUvBuf(char* const data, std::size_t const size) noexcept {
     // 单次请求最多 UINT_MAX 字节：短读 / 短写本来就是合法结果。
     auto const len = size > UINT_MAX ? UINT_MAX : static_cast<unsigned>(size);
     return uv_buf_init(data, len);
+}
+
+
+inline int rejectNulPath(std::string const& path) noexcept {
+    return path.find('\0') == std::string::npos ? 0 : UV_EINVAL;
+}
+
+inline int rejectNulPath(std::string const& first, std::string const& second) noexcept {
+    int const status = rejectNulPath(first);
+    return status != 0 ? status : rejectNulPath(second);
 }
 
 template <class...> struct VoidT { using type = void; };
@@ -380,6 +392,7 @@ struct OpenSpec {
     int flags = UV_FS_O_RDONLY;
     int mode = 0644;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_open(l, r, path.c_str(), flags, mode, cb);
     }
     static File project(uv_fs_t& r, Loop& loop) noexcept {
@@ -392,6 +405,7 @@ struct StatSpec {
     using value_type = FileStat;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_stat(l, r, path.c_str(), cb);
     }
     static FileStat project(uv_fs_t& r, Loop&) noexcept { return r.statbuf; }
@@ -401,6 +415,7 @@ struct LstatSpec {
     using value_type = FileStat;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_lstat(l, r, path.c_str(), cb);
     }
     static FileStat project(uv_fs_t& r, Loop&) noexcept { return r.statbuf; }
@@ -410,6 +425,7 @@ struct UnlinkSpec {
     using value_type = void;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_unlink(l, r, path.c_str(), cb);
     }
 };
@@ -419,6 +435,7 @@ struct MkdirSpec {
     std::string path;
     int mode = 0777;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_mkdir(l, r, path.c_str(), mode, cb);
     }
 };
@@ -427,6 +444,7 @@ struct RmdirSpec {
     using value_type = void;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_rmdir(l, r, path.c_str(), cb);
     }
 };
@@ -436,6 +454,7 @@ struct RenameSpec {
     std::string path;
     std::string newPath;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path, newPath)) return status;
         return uv_fs_rename(l, r, path.c_str(), newPath.c_str(), cb);
     }
 };
@@ -446,6 +465,7 @@ struct CopyfileSpec {
     std::string newPath;
     int flags = 0; // UV_FS_COPYFILE_EXCL / _FICLONE / _FICLONE_FORCE
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path, newPath)) return status;
         return uv_fs_copyfile(l, r, path.c_str(), newPath.c_str(), flags, cb);
     }
 };
@@ -455,6 +475,7 @@ struct MkdtempSpec {
     using value_type = std::string;
     std::string tpl;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(tpl)) return status;
         return uv_fs_mkdtemp(l, r, tpl.c_str(), cb);
     }
     static std::string project(uv_fs_t& r, Loop&) { return r.path; }
@@ -465,6 +486,7 @@ struct MkstempSpec {
     using value_type = TempFile;
     std::string tpl;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(tpl)) return status;
         return uv_fs_mkstemp(l, r, tpl.c_str(), cb);
     }
     static TempFile project(uv_fs_t& r, Loop& loop) {
@@ -482,6 +504,7 @@ struct ReadlinkSpec {
     using value_type = std::string;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_readlink(l, r, path.c_str(), cb);
     }
     static std::string project(uv_fs_t& r, Loop&) { return static_cast<char const*>(r.ptr); }
@@ -491,6 +514,7 @@ struct RealpathSpec {
     using value_type = std::string;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_realpath(l, r, path.c_str(), cb);
     }
     static std::string project(uv_fs_t& r, Loop&) { return static_cast<char const*>(r.ptr); }
@@ -501,6 +525,7 @@ struct ScandirSpec {
     using value_type = std::vector<DirEntry>;
     std::string path;
     int submit(uv_loop_t* const l, uv_fs_t* const r, uv_fs_cb const cb) const {
+        if (int const status = rejectNulPath(path)) return status;
         return uv_fs_scandir(l, r, path.c_str(), 0, cb);
     }
     static std::vector<DirEntry> project(uv_fs_t& r, Loop&) {

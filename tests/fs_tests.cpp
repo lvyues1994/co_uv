@@ -271,7 +271,66 @@ TEST_CASE("fs: mkdir / rename / copyfile / scandir / readlink / realpath / sendf
     CHECK(uvco::run(loop, dirOps(loop, scratch())));
 }
 
+auto nulPaths(uvco::Loop& loop, std::string good)
+    CO2_BEG(co2::Task<bool>, (loop, good), Result<void> w; Result<std::string> data;
+            Result<fs::File> opened; Result<fs::FileStat> st; Result<void> u;
+            Result<std::string> tmp; Result<std::vector<fs::DirEntry>> list;
+            Result<fs::Dir> dir; std::string poisoned; std::string badDst;) {
+    CO2_AWAIT_SET(w, fs::writeFile(loop, good, std::string{"keep-me"}));
+    CHECK(w);
+    poisoned = good;
+    poisoned.push_back('\0');
+    poisoned.append("suffix");
+    CO2_AWAIT_SET(w, fs::writeFile(loop, poisoned, std::string{"overwrite"}));
+    CHECK(not w && w.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(data, fs::readFile(loop, good));
+    CHECK(data && *data == "keep-me");
+    CO2_AWAIT_SET(opened, fs::open(loop, poisoned, UV_FS_O_WRONLY | UV_FS_O_TRUNC));
+    CHECK(not opened && opened.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(st, fs::stat(loop, poisoned));
+    CHECK(not st && st.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(st, fs::lstat(loop, poisoned));
+    CHECK(not st && st.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(u, fs::unlink(loop, poisoned));
+    CHECK(not u && u.error() == Errc::invalid_argument);
+    CHECK(exists(good));
+    badDst = path("nul-renamed");
+    badDst.push_back('\0');
+    badDst.append("x");
+    CO2_AWAIT_SET(u, fs::rename(loop, good, badDst));
+    CHECK(not u && u.error() == Errc::invalid_argument);
+    CHECK(exists(good));
+    CHECK(not exists(path("nul-renamed")));
+    CO2_AWAIT_SET(u, fs::copyfile(loop, poisoned, path("nul-copy")));
+    CHECK(not u && u.error() == Errc::invalid_argument);
+    CHECK(not exists(path("nul-copy")));
+    CO2_AWAIT_SET(u, fs::mkdir(loop, poisoned));
+    CHECK(not u && u.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(u, fs::rmdir(loop, poisoned));
+    CHECK(not u && u.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(tmp, fs::mkdtemp(loop, poisoned));
+    CHECK(not tmp && tmp.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(data, fs::readlink(loop, poisoned));
+    CHECK(not data && data.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(data, fs::realpath(loop, poisoned));
+    CHECK(not data && data.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(list, fs::scandir(loop, poisoned));
+    CHECK(not list && list.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(dir, fs::openDir(loop, poisoned));
+    CHECK(not dir && dir.error() == Errc::invalid_argument);
+    CO2_AWAIT_SET(u, fs::unlink(loop, good));
+    CHECK(u);
+    CO2_RETURN(true);
+}
+CO2_END
+
+TEST_CASE("fs: embedded NUL in a path is invalid_argument and does not touch the existing file") {
+    uvco::Loop loop;
+    CHECK(uvco::run(loop, nulPaths(loop, path("nul-existing"))));
+}
+
 TEST_CASE("fs: missing file and readFile errors are Results") {
+
     uvco::Loop loop;
     auto const r = uvco::run(loop, fs::readFile(loop, path("missing")));
     CHECK(not r && r.error() == Errc::no_such_file);

@@ -16,8 +16,8 @@
 | `read` / `write` / `sync` / `truncate` / `stat` | 返回对应 `*Op` awaiter。`offset=-1` 表示从当前位置。 |
 | `close()` | File 立即变空，awaiter 独占 fd。**不可取消**；未被等待的 awaiter 析构时同步关闭。 |
 | `release()` / `reset()` / `fd()` / `isOpen()` | 放弃所有权、同步关、查询。 |
-| `open` / `stat` / `lstat` / `unlink` / `mkdir` / `rmdir` / `rename` / `copyfile` | 路径操作，返回 `*Op`。 |
-| `mkdtemp` / `mkstemp` / `readlink` / `realpath` / `scandir` / `sendfile` | 其余路径与发送文件。 |
+| `open` / `stat` / `lstat` / `unlink` / `mkdir` / `rmdir` / `rename` / `copyfile` | 路径操作，返回 `*Op`。任一路径含内嵌 `\0` 时返回 `invalid_argument`，不提交给 libuv。 |
+| `mkdtemp` / `mkstemp` / `readlink` / `realpath` / `scandir` / `sendfile` | 其余路径与发送文件。路径或模板含内嵌 `\0` 时同样返回 `invalid_argument`（`sendfile` 走已打开的 fd，不经路径）。 |
 | `OpenOp`、`StatOp` 等 | 可放在 `CO2_BEG` 局部列表里以左值等待，零额外分配；右值便捷函数会因 `uv_fs_t` 约 440 字节而装箱一次。 |
 | `readFile` / `writeFile` | `Task<Result<string>>` / `Task<Result<void>>`，内部使用帧局部 awaiter。writeFile 默认创建或截断；某次写入成功返回 0 字节时返回 `UV_EIO`，避免死循环。 |
 
@@ -27,7 +27,7 @@
 
 | 名称 | 说明 |
 | --- | --- |
-| `openDir(loop, path)` | `Result<Dir>`。 |
+| `openDir(loop, path)` | `Result<Dir>`。路径含内嵌 `\0` 时返回 `invalid_argument`。 |
 | `dir.readDir(batch=64)` / `readDir(dir, batch)` | 每次最多复制 batch 条（1..64）；空 vector 表示结束。 |
 | `dir.close()` | 同步 `closedir`，不可取消；要求没有在途 read。显式 close 后未启动的操作返回 `EBADF`。 |
 

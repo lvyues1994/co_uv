@@ -57,7 +57,7 @@ class Dir {
 namespace detail {
 struct OpenDirSpec {
     using value_type=Dir;std::string path;
-    int submit(uv_loop_t* l,uv_fs_t* r,uv_fs_cb cb)const{return uv_fs_opendir(l,r,path.c_str(),cb);}
+    int submit(uv_loop_t* l,uv_fs_t* r,uv_fs_cb cb)const{if(int const status=rejectNulPath(path))return status;return uv_fs_opendir(l,r,path.c_str(),cb);}
     static Dir project(uv_fs_t& r,Loop& loop){return Dir{loop,static_cast<uv_dir_t*>(r.ptr)};}
     static void release(uv_fs_t& r) noexcept {static_cast<void>(closeDirSync(static_cast<uv_dir_t*>(r.ptr)));r.ptr=nullptr;}
 };

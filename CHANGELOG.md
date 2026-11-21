@@ -22,6 +22,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- 文件系统路径（含 `rename`/`copyfile` 的源和目标，以及 `openDir`、`mkstemp`/`mkdtemp` 模板）若含内嵌空字符，在提交给 libuv 之前返回 `invalid_argument`，避免 `c_str()` 截断后误改已有文件。`FsEvent`/`FsPoll` 原本已做同样检查。
 - `drain` / `Loop::runUntilIdle` 在进入 `uv_run` 前若发现已排队的 `post`/`schedule` 回调，会在 loop 线程上引用 `async_` 并再唤醒一次，避免同线程取消在 loop 已空闲后入队却被下一次 `drain` 丢掉。
 - Channel `recvNow` 先把队首移动构造成 `Result`，成功后再出队并接纳发送者；把结果交给调用方时再抛异常不会丢掉已接纳的发送。接纳发送者失败时，接收仍然成功，发送者留在队列中。回滚改用析构加原地移动构造，`Channel<T>` 与 `Result<T>` 的赋值都不再要求 `T` 可赋值。
 - Channel `sendNow` / `recvNow` 在值的构造或移动抛异常时不再把已出队的等待者孤立；若把发送者的值补进缓冲后、取出队首时抛异常，会把该值移回发送者，避免丢元素。
