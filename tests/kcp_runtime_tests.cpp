@@ -406,6 +406,25 @@ TEST_CASE("KCP oversized sendMessage rejects before taking ownership") {
     drain(loop);
 }
 
+TEST_CASE("KCP pending send releases a large allocation after submit") {
+    Loop loop;
+    auto a = KcpEndpoint::create(loop, local()), b = KcpEndpoint::create(loop, local());
+    CHECK(a && b);
+    auto s = a->openSession(*b->localAddress(), 1);
+    CHECK(s);
+    KcpMessage fat;
+    fat.reserve(1 << 20);
+    fat.assign(4, 'y');
+    run(loop, sendOne(*s, std::move(fat)));
+    CHECK(detail::TestAccess::pendingSendBytes(*s) == 0);
+    CHECK(detail::TestAccess::pendingSendCapacity(*s) == 0);
+    // cancelSend and stop also call releasePendingMessage().
+    run(loop, closeH(*s));
+    run(loop, closeH(*a));
+    run(loop, closeH(*b));
+    drain(loop);
+}
+
 TEST_CASE("KCP oversized sendMessage after pre-cancel or abort reports state first") {
     Loop loop;
     auto a = KcpEndpoint::create(loop, local()), b = KcpEndpoint::create(loop, local());

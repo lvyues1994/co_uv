@@ -29,6 +29,9 @@ struct TestAccess {
     static std::size_t pendingSendBytes(KcpSession const& session) noexcept {
         return session.pendingSendBytesForTest();
     }
+    static std::size_t pendingSendCapacity(KcpSession const& session) noexcept {
+        return session.pendingSendCapacityForTest();
+    }
 #endif
 };
 

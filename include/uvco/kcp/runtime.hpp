@@ -407,6 +407,11 @@ class KcpSessionBlock final : public HandleBlock {
         return s;
     }
     std::size_t pendingSendBytes() const noexcept { return pendingMessage_.size(); }
+    std::size_t pendingSendCapacity() const noexcept { return pendingMessage_.capacity(); }
+    void releasePendingMessage() noexcept {
+        KcpMessage empty;
+        pendingMessage_.swap(empty);
+    }
     void drive(ConstBuffer const *packet = nullptr) noexcept {
         HandleRef<KcpSessionBlock> keep{this};
         if (stopping_)
@@ -561,7 +566,7 @@ class KcpSessionBlock final : public HandleBlock {
             complete(read_, reason);
         if (drain_.pending())
             complete(drain_, reason);
-        pendingMessage_.clear();
+        releasePendingMessage();
         endpoint_->remove(*this);
         maybeClose();
     }
@@ -656,7 +661,7 @@ class KcpSessionBlock final : public HandleBlock {
         if (!send_.pending())
             return;
         if (sendToken_.stop_requested()) {
-            pendingMessage_.clear();
+            releasePendingMessage();
             complete(send_, Errc::canceled);
             return;
         }
@@ -681,7 +686,7 @@ class KcpSessionBlock final : public HandleBlock {
         }
         auto sent = core_->streamMode() ? core_->write(buffer(pendingMessage_))
                                         : core_->sendMessage(buffer(pendingMessage_));
-        pendingMessage_.clear();
+        releasePendingMessage();
         if (!sent) {
             auto error = sent.error();
             complete(send_, error);
@@ -727,7 +732,7 @@ class KcpSessionBlock final : public HandleBlock {
     static void cancelSend(void *p) {
         auto &s = *static_cast<KcpSessionBlock *>(p);
         if (s.send_.pending()) {
-            s.pendingMessage_.clear();
+            s.releasePendingMessage();
             s.complete(s.send_, Errc::canceled);
         }
     }
@@ -1111,6 +1116,9 @@ class KcpSession : public detail::Handle<detail::KcpSessionBlock> {
     // Test-only: not part of the public API (see detail/test_access.hpp).
     std::size_t pendingSendBytesForTest() const noexcept {
         return isOpen() ? block().pendingSendBytes() : 0;
+    }
+    std::size_t pendingSendCapacityForTest() const noexcept {
+        return isOpen() ? block().pendingSendCapacity() : 0;
     }
 
   public:
