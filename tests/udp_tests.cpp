@@ -19,6 +19,7 @@ using uvco::Datagram;
 using uvco::Errc;
 using uvco::Result;
 using uvco::SocketAddress;
+using uvco::Loop;
 using uvco::Udp;
 
 namespace {
@@ -362,6 +363,26 @@ TEST_CASE("Udp: destroying the socket right after a delivery (deferred stop stil
         CHECK(text(buf, uvco::join(handle)) == msg);
     } // rx 在这里析构；控制块等推迟任务执行完才释放（ASan 检查）
     uvco::drain(loop);
+}
+
+TEST_CASE("Udp: membership and multicast interface reject strings with an embedded NUL") {
+    Loop loop;
+    Udp udp{loop};
+    std::string const group = std::string("239.1.2.3") + '\0' + "10.0.0.1";
+    std::string const iface = std::string("127.0.0.1") + '\0' + "eth0";
+    std::string const source = std::string("10.0.0.1") + '\0' + "10.0.0.2";
+    auto m = udp.setMembership(group, "127.0.0.1", UV_JOIN_GROUP);
+    CHECK(not m && m.error() == Errc::invalid_argument);
+    m = udp.setMembership("239.1.2.3", iface, UV_JOIN_GROUP);
+    CHECK(not m && m.error() == Errc::invalid_argument);
+    auto s = udp.setSourceMembership(group, "127.0.0.1", "10.0.0.1", UV_JOIN_GROUP);
+    CHECK(not s && s.error() == Errc::invalid_argument);
+    s = udp.setSourceMembership("239.1.2.3", iface, "10.0.0.1", UV_JOIN_GROUP);
+    CHECK(not s && s.error() == Errc::invalid_argument);
+    s = udp.setSourceMembership("239.1.2.3", "127.0.0.1", source, UV_JOIN_GROUP);
+    CHECK(not s && s.error() == Errc::invalid_argument);
+    auto i = udp.setMulticastInterface(iface);
+    CHECK(not i && i.error() == Errc::invalid_argument);
 }
 
 } // namespace

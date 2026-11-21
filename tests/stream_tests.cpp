@@ -248,6 +248,16 @@ TEST_CASE("Tcp: local/peer address, socket options; SocketAddress parsing") {
     CHECK(not SocketAddress::parse("not-an-ip", 1));
     CHECK(not SocketAddress::parse("example.com", 80)); // 不做 DNS
     CHECK(SocketAddress{}.family() == AF_UNSPEC);
+    std::string const v4Nul = std::string("192.168.1.20") + '\0' + "10.0.0.1";
+    auto const parsedNul = SocketAddress::parse(v4Nul, 8080);
+    CHECK(not parsedNul && parsedNul.error() == Errc::invalid_argument);
+    auto const ipv4Nul = SocketAddress::ipv4(v4Nul, 8080);
+    CHECK(not ipv4Nul && ipv4Nul.error() == Errc::invalid_argument);
+    std::string const v6Nul = std::string("::1") + '\0' + "fe80::1";
+    auto const ipv6Nul = SocketAddress::ipv6(v6Nul, 443);
+    CHECK(not ipv6Nul && ipv6Nul.error() == Errc::invalid_argument);
+    auto const parsedV6Nul = SocketAddress::parse(v6Nul, 443);
+    CHECK(not parsedV6Nul && parsedV6Nul.error() == Errc::invalid_argument);
 
     uvco::Loop loop;
     Tcp server{loop};

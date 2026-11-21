@@ -27,6 +27,10 @@ class SocketAddress {
         if (s < 0) return static_cast<Errc>(s);
         return a;
     }
+    static Result<SocketAddress> ipv4(std::string const& ip, std::uint16_t const port) noexcept {
+        if (ip.find('\0') != std::string::npos) return Errc::invalid_argument;
+        return ipv4(ip.c_str(), port);
+    }
 
     static Result<SocketAddress> ipv6(char const* const ip, std::uint16_t const port) noexcept {
         SocketAddress a;
@@ -34,12 +38,17 @@ class SocketAddress {
         if (s < 0) return static_cast<Errc>(s);
         return a;
     }
+    static Result<SocketAddress> ipv6(std::string const& ip, std::uint16_t const port) noexcept {
+        if (ip.find('\0') != std::string::npos) return Errc::invalid_argument;
+        return ipv6(ip.c_str(), port);
+    }
 
-    // 含 ':' 按 IPv6，否则按 IPv4。
+    // 含 ':' 按 IPv6，否则按 IPv4。std::string 重载拒绝内嵌空字符，避免 c_str() 截断。
     static Result<SocketAddress> parse(char const* const ip, std::uint16_t const port) noexcept {
         return std::strchr(ip, ':') != nullptr ? ipv6(ip, port) : ipv4(ip, port);
     }
     static Result<SocketAddress> parse(std::string const& ip, std::uint16_t const port) noexcept {
+        if (ip.find('\0') != std::string::npos) return Errc::invalid_argument;
         return parse(ip.c_str(), port);
     }
 

@@ -14,7 +14,7 @@
 | --- | --- |
 | `MutableBuffer` / `ConstBuffer` | `(指针, 长度)`，不拥有内存。数据必须活到对应 read/write 恢复。 |
 | `buffer(ptr, n)` / `buffer(string&)` / `buffer(vector<char>&)` / `buffer(char(&)[N])` | 辅助构造。`buffer(std::string&&)` 已删除：无栈协程里临时对象在挂起前销毁，会悬空。 |
-| `SocketAddress::parse` / `ipv4` / `ipv6` | 只解析数字 IP，不做 DNS。`port()` / `ip()` / `toString()`。 |
+| `SocketAddress::parse` / `ipv4` / `ipv6` | 只解析数字 IP，不做 DNS。`std::string` 重载在内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断。`port()` / `ip()` / `toString()`。 |
 
 ### 流上共有（Tcp / Pipe，TTY 有读写子集）
 

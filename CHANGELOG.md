@@ -30,6 +30,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- `SocketAddress::parse` / `ipv4` / `ipv6` 的 `std::string` 重载，以及 `Udp` 的组播 membership / interface / source 字符串，在含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后解析或加入错误的地址。
 - `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后绑到或连到错误的路径。
 - `BufferedReader::lineScanBytes()` 命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
