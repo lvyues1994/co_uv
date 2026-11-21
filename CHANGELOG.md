@@ -30,7 +30,7 @@
 
 ### Fixed
 - `SocketAddress::parse` / `ipv4` / `ipv6` 的 `std::string` 重载，以及 `Udp` 的组播 membership / interface / source 字符串，在含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后解析或加入错误的地址。
-- `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后绑到或连到错误的路径。
+- `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符，或超过平台 Unix 套接字路径上限时，返回 `invalid_argument`。libuv 1.46+ 使用 `uv_pipe_bind2` / `uv_pipe_connect2` 加 `UV_PIPE_NO_TRUNCATE`；更早版本（本库最低 1.40）在 Unix 上预先按 `sockaddr_un::sun_path` 校验，避免静默截断后绑到或连到另一个端点。
 - `BufferedReader` 的行扫描计数（测试内部接口）命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
 - `Result<T>` 的拷贝赋值通过复制构造重建值，临时对象再经 `const T&` 放回目标，避免在 `T(T&)` 被删除时选中已删除的构造函数。不再要求 `T` 可移动构造或可赋值。

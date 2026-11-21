@@ -7,6 +7,9 @@
 #include <utility>
 
 #include "uvco/detail/libuv.hpp"
+#if UV_VERSION_HEX < 0x012E00 && !defined(_WIN32)
+#include <sys/un.h>
+#endif
 
 #include "uvco/core/config.hpp"
 #include "uvco/core/error.hpp"
@@ -62,17 +65,35 @@ class PipeBlock final : public StreamBlock {
     uv_pipe_t pipe_{};
 };
 
+// 0 if the path may be submitted; UV_EINVAL for an embedded NUL, or (when
+// libuv is older than 1.46) a Unix path longer than sockaddr_un::sun_path.
+// libuv 1.46+ uses bind2/connect2 with UV_PIPE_NO_TRUNCATE for the length check.
+inline int pipePathStatus(std::string const& path) noexcept {
+    if (path.find('\0') != std::string::npos) return UV_EINVAL;
+#if UV_VERSION_HEX < 0x012E00 && !defined(_WIN32)
+    if (path.size() > sizeof(((struct sockaddr_un*)0)->sun_path))
+        return UV_EINVAL;
+#endif
+    return 0;
+}
+
 class PipeConnectAwaiter final : public ConnectAwaiterBase<PipeConnectAwaiter> {
   public:
     PipeConnectAwaiter(PipeBlock& block, std::string path)
         : ConnectAwaiterBase{block}, path_{std::move(path)} {}
 
     int startOp(uv_connect_t* const req) noexcept {
-        if (path_.find('\0') != std::string::npos) return UV_EINVAL;
+        int const pathStatus = pipePathStatus(path_);
+        if (pathStatus < 0) return pathStatus;
+        auto* const pipe = static_cast<PipeBlock*>(static_cast<StreamBlock*>(block_))->pipe();
+#if UV_VERSION_HEX >= 0x012E00
+        return uv_pipe_connect2(req, pipe, path_.c_str(), path_.size(),
+                                UV_PIPE_NO_TRUNCATE, &PipeConnectAwaiter::onDone);
+#else
         // uv_pipe_connect 的错误总是经回调（下一次迭代）报告。
-        uv_pipe_connect(req, static_cast<PipeBlock*>(static_cast<StreamBlock*>(block_))->pipe(), path_.c_str(),
-                        &PipeConnectAwaiter::onDone);
+        uv_pipe_connect(req, pipe, path_.c_str(), &PipeConnectAwaiter::onDone);
         return 0;
+#endif
     }
 
   private:
@@ -118,8 +139,13 @@ class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
     }
 
     Result<void> bind(std::string const& path) noexcept {
-        if (path.find('\0') != std::string::npos) return Errc::invalid_argument;
+        int const pathStatus = detail::pipePathStatus(path);
+        if (pathStatus < 0) return fromStatus(pathStatus);
+#if UV_VERSION_HEX >= 0x012E00
+        return fromStatus(uv_pipe_bind2(raw(), path.c_str(), path.size(), UV_PIPE_NO_TRUNCATE));
+#else
         return fromStatus(uv_pipe_bind(raw(), path.c_str()));
+#endif
     }
 
     UVCO_NODISCARD detail::PipeConnectAwaiter connect(std::string path) {

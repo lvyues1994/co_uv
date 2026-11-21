@@ -436,6 +436,23 @@ TEST_CASE("Pipe: bind and connect reject paths with an embedded NUL") {
     CHECK(not r && r.error() == Errc::invalid_argument);
 }
 
+TEST_CASE("Pipe: bind and connect reject paths longer than the platform socket limit") {
+    uvco::Loop loop;
+    std::string const path = pipePath("toolong") + std::string(256, 'x');
+    Pipe server{loop};
+    Result<void> b = server.bind(path);
+    if (b) {
+        // Truncation may have bound a prefix; remove it so the tree stays clean.
+        std::string const prefix = path.substr(0, 108);
+        ::unlink(prefix.c_str());
+        ::unlink(path.c_str());
+    }
+    CHECK(not b && b.error() == Errc::invalid_argument);
+    Pipe client{loop};
+    Result<void> r = uvco::run(loop, connectOnce(client, path));
+    CHECK(not r && r.error() == Errc::invalid_argument);
+}
+
 // ---------------------------------------------------------------- 取消
 
 auto readTimeout(uvco::Loop& loop, Tcp& server, Tcp& client, Tcp& conn)
