@@ -155,4 +155,35 @@ TEST_CASE("Result copy-assign of a copyable move-deleted type") {
     CHECK(not b && b.error() == uvco::Errc::canceled);
 }
 
+
+namespace {
+// T is copyable from const T&, movable, but T(T&) is deleted. Copy-assign
+// of Result<T> must reconstruct from const T&, not T&.
+struct CopyFromConstMovable {
+    int v = 0;
+    CopyFromConstMovable() = default;
+    explicit CopyFromConstMovable(int x) : v(x) {}
+    CopyFromConstMovable(CopyFromConstMovable const& o) : v(o.v) {}
+    CopyFromConstMovable(CopyFromConstMovable&) = delete;
+    CopyFromConstMovable(CopyFromConstMovable&& o) noexcept : v(o.v) { o.v = -1; }
+    CopyFromConstMovable& operator=(CopyFromConstMovable const&) = delete;
+    CopyFromConstMovable& operator=(CopyFromConstMovable&&) = delete;
+};
+}
+
+TEST_CASE("Result copy-assign uses const T& when T(T&) is deleted") {
+    static_assert(std::is_copy_constructible<CopyFromConstMovable>::value, "");
+    static_assert(std::is_move_constructible<CopyFromConstMovable>::value, "");
+    CopyFromConstMovable one{1};
+    CopyFromConstMovable two{2};
+    uvco::Result<CopyFromConstMovable> a{one};
+    uvco::Result<CopyFromConstMovable> b{two};
+    b = a;
+    CHECK(b && b->v == 1);
+    CHECK(a && a->v == 1);
+    uvco::Result<CopyFromConstMovable> empty{uvco::Errc::again};
+    empty = a;
+    CHECK(empty && empty->v == 1);
+}
+
 UVCO_TEST_MAIN

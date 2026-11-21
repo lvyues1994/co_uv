@@ -33,7 +33,7 @@
 - `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后绑到或连到错误的路径。
 - `BufferedReader` 的行扫描计数（测试内部接口）命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
-- `Result<T>` 的拷贝赋值通过复制构造重建值，不再要求 `T` 可移动构造；也不再要求 `T` 可赋值。
+- `Result<T>` 的拷贝赋值通过复制构造重建值，临时对象再经 `const T&` 放回目标，避免在 `T(T&)` 被删除时选中已删除的构造函数。不再要求 `T` 可移动构造或可赋值。
 - Channel 接纳挂起的发送者时只把值 `push_back` 进 `std::deque`，不再析构后原地重建；插入失败时发送者节点始终持有活的 `T`。立即发送要求发送队列为空，避免新发送者插队。会合路径把值写入接收结果后再唤醒发送者；若最后把 `Result` 交给调用方时再抛异常，仅对可无抛移动构造的 `T` 保证交付与确认同时成立。
 - TTY 在内部 `uv_close` 路径（包括写取消）上会先恢复终端模式。libuv 1.50 自己也会在 close 时恢复 termios，因此回归测试检查的是 `TtyBlock` 记录的 mode，而不是只看 termios。
 - `BufferedReader::readLine` 记住已扫描位置，跨多次 `fill` 时不再从行首重扫。

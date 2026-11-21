@@ -147,8 +147,9 @@ template <class T> class UVCO_NODISCARD Result {
             T tmp(std::forward<Other>(other).value_);
             value_.~T();
             try {
+                // Copy from a local tmp via const T&, so a deleted T(T&) is not selected.
                 using ValueRef = typename std::conditional<
-                    std::is_lvalue_reference<Other>::value, T&, T&&>::type;
+                    std::is_lvalue_reference<Other>::value, T const&, T&&>::type;
                 reconstructFromTmp(static_cast<ValueRef>(tmp));
             } catch (...) {
                 hasValue_ = false;
