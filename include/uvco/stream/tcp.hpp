@@ -121,7 +121,8 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
         return fromStatus(uv_tcp_nodelay(raw(), enable ? 1 : 0));
     }
 
-    // delay：开启时，连接空闲多久后开始发送 keepalive 探测（向下取整到秒，至少 1 秒）。
+    // delay：形参是 std::chrono::seconds，调用方先转换成整秒。开启时，连接空闲多久后
+    // 开始发送 keepalive 探测；小于 1 秒的值会被调至 1 秒。
     // 超过 unsigned 可表示范围时返回 invalid_argument，避免截断成一个较小的成功值。
     // 仍能用 unsigned 表示的更大值由库接受；是否合法由平台决定，不另做跨平台封顶。
     Result<void> setKeepAlive(bool const enable,

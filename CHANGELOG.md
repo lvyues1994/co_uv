@@ -5,6 +5,7 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Changed
+- 文档：`setKeepAlive` 的形参是 `std::chrono::seconds`，调用方需先转换成整秒；库把小于 1 秒的值调至 1 秒。`sendMessage(std::move(msg))` 在调用时已转移调用者的 buffer，即使稍后得到 `EMSGSIZE` 也不会退还；长度检查只保证载荷未进入会话控制块。
 - `Udp::setMembership` / `setSourceMembership` / `setMulticastInterface` 的网卡地址形参由 `interface` 改为 `interfaceAddress`，避免与 Windows COM 的 `interface` 宏冲突。调用仍使用位置参数，无需改动。同步把 `WriteAwaiter` 里的 `small` 缓冲以及部分头文件中名为 `max` 的局部变量改成不易与 Windows 宏冲突的名字。
 - 文档：`Tcp::setKeepAlive` 只拒绝超出 `unsigned` 范围的延迟；在此范围内由平台决定是否接受，库不在各平台统一封顶 32767 秒。
 - `Pipe::create`、`KcpSessionStats::pendingSendBytes`、`BufferedReader::lineScanBytes()` 与 `TtyBlock::mode()` 不再作为公开 API。`Pipe::open` 仍走可失败的内部工厂，初始化失败时返回错误且不接管 fd。回归测试通过 `uvco::detail::TestAccess`（`detail/test_access.hpp`，非公开）访问这些接口。`KcpEndpoint::abort()` 仍是公开接口。
