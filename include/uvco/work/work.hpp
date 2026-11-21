@@ -64,7 +64,7 @@ template <class F> class Work final : public ReqAwaiter<Work<F>, uv_work_t, Work
     }
     Result<R> finish(int status) {
         if (exception_)
-            std::rethrow_exception(exception_);
+            std::rethrow_exception(std::exchange(exception_, {}));
         if (status < 0)
             return static_cast<Errc>(status);
         return WorkResult<R>::take(out_);

@@ -22,6 +22,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- `queueWork` 在把工作体异常重新抛出时会清空已保存的 `exception_ptr`，复用同一个 awaiter 时（包括下一轮预取消）不会再次抛出上一轮的异常。
 - `connect` 在空的 `DnsResolver` 上返回 `bad_descriptor`，不再因检查 `loop()` 而中止进程。
 - 文件系统路径（含 `rename`/`copyfile` 的源和目标，以及 `openDir`、`mkstemp`/`mkdtemp` 模板）若含内嵌空字符，在提交给 libuv 之前返回 `invalid_argument`，避免 `c_str()` 截断后误改已有文件。`FsEvent`/`FsPoll` 原本已做同样检查。
 - `drain` / `Loop::runUntilIdle` 在进入 `uv_run` 前若发现已排队的 `post`/`schedule` 回调，会在 loop 线程上引用 `async_` 并再唤醒一次，避免同线程取消在 loop 已空闲后入队却被下一次 `drain` 丢掉。

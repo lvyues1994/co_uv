@@ -17,7 +17,7 @@
 - **排队中取消**：先 `uv_cancel`；成功则 fn 不运行，返回 `canceled`。
 - **运行中**：不强制中断。token 仅供协作轮询。fn 若自己注册 `stop_callback`，必须 `noexcept`。
 - **晚到取消**：callable **一旦算完就返回实际结果**（包括 `void`），不因为之后才看到的 stop 而丢弃结果。取消不回滚已经发生的副作用。
-- **异常**：worker 体内或结果构造的异常保存为 `exception_ptr`，在 after-work 排空后于 loop 线程重抛，优先于取消。
+- **异常**：worker 体内或结果构造的异常保存为 `exception_ptr`，在 after-work 排空后于 loop 线程重抛，优先于取消。重抛时清空该指针，因此复用同一个 awaiter 时不会再次抛出上一轮异常；下一轮若已预取消，则返回 `canceled`。
 - 已请求停止且尚未 start 时，遵循 ReqAwaiter 的先停止规则（不入队）。
 
 ## 内部要点

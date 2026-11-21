@@ -2,6 +2,7 @@
 #include <future>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <co2/co2.hpp>
 #include "test.hpp"
@@ -74,4 +75,62 @@ TEST_CASE("Work cancellation after side effect still drains real completion") {
  auto r=uvco::run(loop,invoke(loop,[&]{called.store(true);source.request_stop();return 8;}),source.get_token());
  CHECK(r);CHECK(*r==8);CHECK(called.load());
 }
+struct FirstThrowsThen {
+ int* n;
+ int operator()() const {
+  ++*n;
+  if (*n == 1) throw std::runtime_error{"first"};
+  return 7;
+ }
+};
+template<class W>
+auto awaitWork(W& work)
+    CO2_BEG(co2::Task<uvco::Result<int>>, (work), uvco::Result<int> r;) {
+    CO2_AWAIT_SET(r, work);
+    CO2_RETURN(std::move(r));
+}
+CO2_END
+
+TEST_CASE("Work reuse after a thrown body does not rethrow the previous exception") {
+    uvco::Loop loop;
+    int n = 0;
+    auto work = uvco::queueWork(loop, FirstThrowsThen{&n});
+    bool caught = false;
+    try {
+        static_cast<void>(uvco::run(loop, awaitWork(work)));
+    } catch (std::runtime_error const& e) {
+        caught = std::string{e.what()} == "first";
+    }
+    CHECK(caught);
+    auto const r = uvco::run(loop, awaitWork(work));
+    CHECK(r && *r == 7);
+    CHECK(n == 2);
+}
+
+TEST_CASE("Work reuse with pre-cancel after a thrown body returns canceled") {
+    uvco::Loop loop;
+    int n = 0;
+    auto work = uvco::queueWork(loop, FirstThrowsThen{&n});
+    bool caught = false;
+    try {
+        static_cast<void>(uvco::run(loop, awaitWork(work)));
+    } catch (std::runtime_error const&) {
+        caught = true;
+    }
+    CHECK(caught);
+    CHECK(n == 1);
+    co2::stop_source source;
+    source.request_stop();
+    bool threw = false;
+    uvco::Result<int> r{uvco::Errc::again};
+    try {
+        r = uvco::run(loop, awaitWork(work), source.get_token());
+    } catch (std::runtime_error const&) {
+        threw = true;
+    }
+    CHECK(not threw);
+    CHECK(not r && r.error() == uvco::Errc::canceled);
+    CHECK(n == 1);
+}
+
 int main(){uv_os_setenv("UV_THREADPOOL_SIZE","1");return uvco_test::runAll();}
