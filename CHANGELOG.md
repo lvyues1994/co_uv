@@ -24,6 +24,7 @@
 - `StreamBlock::newPeer` / `tryAccept` 改为不抛异常：`uv_*_init` 失败或 OOM 时返回错误码，而不是在 `noexcept` 的 `onConnection` 回调里终止，也不会把 `acceptSlot_` 卡在非空闲状态。
 - `Tcp::open` / `Pipe::open` 改为先走 fallible 的 `create()`，初始化失败时返回错误并保留调用者对 fd 的所有权，不再在构造阶段契约失败。
 - `Tcp::setKeepAlive` 在延迟超过 `unsigned` 上限时返回 `invalid_argument`，不再静默截断成一个较小的成功值。
+- `fs::writeFile` 在某次写入成功返回 0 字节时返回 `UV_EIO`，避免在 `done < size` 的循环里空转。
 
 ### Changed
 - BufferedReader 与 KcpEndpointBlock 的泵函数改为 CO2_BEG_MEMBER 成员协程，去掉静态 *Task/self 转接；公开行为不变。

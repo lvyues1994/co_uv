@@ -324,6 +324,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+ add_executable(uvco-write-file-zero-tests write_file_zero_tests.cpp)
+ uvco_configure_test(uvco-write-file-zero-tests)
+ target_link_options(uvco-write-file-zero-tests PRIVATE "-Wl,--wrap=uv_fs_write")
+ add_test(NAME uvco-write-file-zero-tests COMMAND uvco-write-file-zero-tests)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
  add_executable(uvco-write-partial-fault-tests write_partial_fault_tests.cpp)
  uvco_configure_test(uvco-write-partial-fault-tests)
  target_link_options(uvco-write-partial-fault-tests PRIVATE "-Wl,--wrap=uv_try_write" "-Wl,--wrap=uv_write")

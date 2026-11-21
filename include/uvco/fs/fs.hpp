@@ -605,6 +605,7 @@ inline auto writeFile(Loop& loop, std::string path, std::string data,
         writeOp.args() = detail::WriteSpec{file.fd(), ConstBuffer{data.data() + done, data.size() - done}, -1};
         CO2_AWAIT_SET(n, writeOp);
         if (not n) CO2_RETURN(Result<void>{n.error()});
+        if (*n == 0) CO2_RETURN(Result<void>{static_cast<Errc>(UV_EIO)});
         done += *n;
     }
     closeOp.args().fd = file.release();

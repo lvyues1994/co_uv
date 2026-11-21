@@ -19,7 +19,7 @@
 | `open` / `stat` / `lstat` / `unlink` / `mkdir` / `rmdir` / `rename` / `copyfile` | 路径操作，返回 `*Op`。 |
 | `mkdtemp` / `mkstemp` / `readlink` / `realpath` / `scandir` / `sendfile` | 其余路径与发送文件。 |
 | `OpenOp`、`StatOp` 等 | 可放在 `CO2_BEG` 局部列表里以左值等待，零额外分配；右值便捷函数会因 `uv_fs_t` 约 440 字节而装箱一次。 |
-| `readFile` / `writeFile` | `Task<Result<string>>` / `Task<Result<void>>`，内部使用帧局部 awaiter。writeFile 默认创建或截断。 |
+| `readFile` / `writeFile` | `Task<Result<string>>` / `Task<Result<void>>`，内部使用帧局部 awaiter。writeFile 默认创建或截断；某次写入成功返回 0 字节时返回 `UV_EIO`，避免死循环。 |
 
 产生资源的操作（open、mkdtemp 等）在迟到取消时会释放已产生的资源。不产生资源的操作（如 unlink）报告真实结果，副作用已发生。
 
