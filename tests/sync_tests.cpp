@@ -1110,31 +1110,34 @@ TEST_CASE("runUntil: a stop cancels the operation -> ECANCELED; otherwise the va
 }
 
 struct ThrowOnCopyOrMove {
-    // movesUntilThrow < 0: never throw. 0: throw on the next move (one-shot, then disable).
-    // n > 0: allow n successful moves, then throw once.
-    static int movesUntilThrow;
+    // throwFrom/throwTo are 1-based move counts inclusive; throwFrom < 0 means never throw.
+    static int moveCount;
+    static int throwFrom;
+    static int throwTo;
     static bool failCopy;
     int value = 0;
+    static void resetMoves() noexcept { moveCount = 0; throwFrom = throwTo = -1; }
+    static void throwOn(int const from, int const to) noexcept {
+        moveCount = 0;
+        throwFrom = from;
+        throwTo = to;
+    }
+    static bool takeThrow() {
+        ++moveCount;
+        return throwFrom >= 0 && moveCount >= throwFrom && moveCount <= throwTo;
+    }
     explicit ThrowOnCopyOrMove(int const v = 0) noexcept : value{v} {}
     ThrowOnCopyOrMove(ThrowOnCopyOrMove const& other) : value{other.value} {
         if (failCopy) throw std::runtime_error{"copy failed"};
     }
     ThrowOnCopyOrMove(ThrowOnCopyOrMove&& other) {
-        if (movesUntilThrow == 0) {
-            movesUntilThrow = -1;
-            throw std::runtime_error{"move failed"};
-        }
-        if (movesUntilThrow > 0) --movesUntilThrow;
+        if (takeThrow()) throw std::runtime_error{"move failed"};
         value = other.value;
         other.value = -1;
     }
     ThrowOnCopyOrMove& operator=(ThrowOnCopyOrMove&& other) {
         if (this == &other) return *this;
-        if (movesUntilThrow == 0) {
-            movesUntilThrow = -1;
-            throw std::runtime_error{"move failed"};
-        }
-        if (movesUntilThrow > 0) --movesUntilThrow;
+        if (takeThrow()) throw std::runtime_error{"move failed"};
         value = other.value;
         other.value = -1;
         return *this;
@@ -1145,7 +1148,9 @@ struct ThrowOnCopyOrMove {
         return *this;
     }
 };
-int ThrowOnCopyOrMove::movesUntilThrow = -1;
+int ThrowOnCopyOrMove::moveCount = 0;
+int ThrowOnCopyOrMove::throwFrom = -1;
+int ThrowOnCopyOrMove::throwTo = -1;
 bool ThrowOnCopyOrMove::failCopy = false;
 
 auto recvThrowing(uvco::Channel<ThrowOnCopyOrMove>& ch)
@@ -1171,6 +1176,7 @@ auto channelExceptionSafety(uvco::Loop& loop)
             uvco::detail::RunCompletion rxDone{loop};
             uvco::detail::RunCompletion txDone{loop};
             uvco::detail::RunCompletion txDone2{loop};
+            uvco::detail::RunCompletion txDone3{loop};
             bool threw;) {
     // 1. sendNow throws while a receiver is queued: the receiver must stay queued.
     rx = recvThrowing(ch0);
@@ -1200,13 +1206,13 @@ auto channelExceptionSafety(uvco::Loop& loop)
     uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
     CHECK(not txDone.finished);
     threw = false;
-    ThrowOnCopyOrMove::movesUntilThrow = 0;
+    ThrowOnCopyOrMove::throwOn(1, 1);
     try {
         static_cast<void>(ch0.tryRecv());
     } catch (std::runtime_error const&) {
         threw = true;
     }
-    ThrowOnCopyOrMove::movesUntilThrow = -1;
+    ThrowOnCopyOrMove::resetMoves();
     CHECK(threw);
     CHECK(not txDone.finished);
     {
@@ -1222,19 +1228,20 @@ auto channelExceptionSafety(uvco::Loop& loop)
 
     // 3. recvNow: first move (sender into buffer) succeeds, second move (front into
     // Result) throws. The sender's pushed value must be restored, not destroyed.
-    // Current/review2 pop_back()-only catch yields 1 then -1.
+    // If the catch only pop_back()s, the sender is left moved-from and the next
+    // values are 1 then -1 instead of 1 then 2.
     CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
     tx = sendThrowing(ch1, 2);
     uvco::detail::co2compat::TaskAccess::start(tx, txDone2.handle(), {});
     CHECK(not txDone2.finished);
     threw = false;
-    ThrowOnCopyOrMove::movesUntilThrow = 1; // allow push_back, throw on Result{front}
+    ThrowOnCopyOrMove::throwOn(2, 2); // allow push_back, throw on Result{front}
     try {
         static_cast<void>(ch1.tryRecv());
     } catch (std::runtime_error const&) {
         threw = true;
     }
-    ThrowOnCopyOrMove::movesUntilThrow = -1;
+    ThrowOnCopyOrMove::resetMoves();
     CHECK(threw);
     CHECK(not txDone2.finished);
     CHECK(ch1.size() == 1U);
@@ -1251,6 +1258,39 @@ auto channelExceptionSafety(uvco::Loop& loop)
     {
         auto second = ch1.tryRecv();
         CHECK(second && second->value == 2);
+    }
+
+    // 4. Same as (3), but moving the sender's value back also throws. The
+    // buffer must still shrink (size stays at capacity, not capacity+1);
+    // the sender stays queued, and its payload may be lost.
+    CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
+    tx = sendThrowing(ch1, 2);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone3.handle(), {});
+    CHECK(not txDone3.finished);
+    threw = false;
+    ThrowOnCopyOrMove::throwOn(2, 3); // push_back ok; Result and restore throw
+    try {
+        static_cast<void>(ch1.tryRecv());
+    } catch (std::runtime_error const&) {
+        threw = true;
+    }
+    ThrowOnCopyOrMove::resetMoves();
+    CHECK(threw);
+    CHECK(not txDone3.finished);
+    CHECK(ch1.size() == 1U);
+    {
+        auto first = ch1.tryRecv();
+        CHECK(first && first->value == 1);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone3.finished);
+    {
+        auto sr = uvco::detail::co2compat::TaskAccess::takeResult(tx);
+        CHECK(sr);
+    }
+    {
+        auto second = ch1.tryRecv();
+        CHECK(second && second->value == -1);
     }
 }
 CO2_END

@@ -209,8 +209,15 @@ template <class T> class Channel {
                 senders_.wakeFront(0);
                 return result;
             } catch (...) {
+                // Always pop the overflow slot so size never stays at capacity+1,
+                // even if moving the value back to the sender also throws. In that
+                // double-throw case the sender stays queued and its payload may be
+                // lost (moved-from); the original front item is left in the buffer.
+                struct PopBack {
+                    std::deque<T>& buf;
+                    ~PopBack() noexcept { buf.pop_back(); }
+                } pop{buffer_};
                 sender.value = std::move(buffer_.back());
-                buffer_.pop_back();
                 throw;
             }
         }

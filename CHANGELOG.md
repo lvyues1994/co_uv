@@ -20,6 +20,7 @@
 
 ### Fixed
 - Channel `sendNow` / `recvNow` 在值的构造或移动抛异常时不再把已出队的等待者孤立；若把发送者的值补进缓冲后、取出队首时抛异常，会把该值移回发送者，避免丢元素。
+- Channel `recvNow` 在把发送者的值移回等待者时若再次抛异常，仍会 `pop_back()` 以保持 `size() <= capacity`；发送者留在队列中，其载荷可能丢失。
 - `WaitQueue::enqueue` 在把节点链入侵入式链表之前分配 `CancelHook`，避免分配失败时留下悬空节点或在退栈时触发契约检查。
 - `StreamBlock::newPeer` / `tryAccept` 改为不抛异常：`uv_*_init` 失败或 OOM 时返回错误码，而不是在 `noexcept` 的 `onConnection` 回调里终止，也不会把 `acceptSlot_` 卡在非空闲状态。
 - `Tcp::open` / `Pipe::open` 改为先走 fallible 的 `create()`，初始化失败时返回错误并保留调用者对 fd 的所有权，不再在构造阶段契约失败。
