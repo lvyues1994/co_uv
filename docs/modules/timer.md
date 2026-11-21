@@ -13,7 +13,7 @@
 | `Timer()` / `Timer(loop)` / `Timer::create(loop)` | 可重复定时器，只可移动。默认构造是空句柄（`isOpen()` 为 false）。空对象上 `start()` / `tick()` 返回 `bad_descriptor`；`stop()` / `setRepeat()` 无效果；`repeat()` / `dueIn()` 为 0。`create` 在 init 失败时返回 Result。 |
 | `start(timeout, repeat = 0ms)` | 从调用时刻起 timeout 后首次到期，之后每 repeat 一次（0 表示一次性）。清空累计。 |
 | `stop()` | 停止；挂起的 `tick()` 以 `aborted` 结束。清空累计。 |
-| `setRepeat` / `repeat()` / `dueIn()` / `isActive()` | 重复间隔、距下次到期（未启动为 0）、是否活动。 |
+| `setRepeat` / `repeat()` / `dueIn()` / `isActive()` | 重复间隔、距下次到期、是否活动。`dueIn()` 仅在 `isActive()` 时有意义；`stop()` 之后仍返回 libuv 的值，可能非 0。空句柄为 0。 |
 | `tick()` / `next()` | `Result<uint64_t>`：自上次 tick 以来到期次数（≥1）。awaiter 只含一个指针。 |
 | `Sleep(loop, duration)` / `sleep(loop, duration)` | `Result<void>`。计时从**等待时刻**起算（启动前 `uv_update_time`），毫秒粒度，至少等待 duration。 |
 

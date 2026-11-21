@@ -154,7 +154,8 @@ class Timer : public detail::Handle<detail::TimerBlock> {
         return std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(
             uv_timer_get_repeat(block().raw()))};
     }
-    // 距下一次到期的时间（未启动或空句柄为 0）。
+    // 距下一次到期的时间。空句柄为 0。仅在 isActive() 为 true 时有意义：
+    // stop() 之后 libuv 仍可能返回一个非零剩余时间，本接口原样给出该值。
     std::chrono::milliseconds dueIn() const noexcept {
         if (not isOpen())
             return std::chrono::milliseconds{0};
