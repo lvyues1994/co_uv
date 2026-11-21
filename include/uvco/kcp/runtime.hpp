@@ -404,9 +404,9 @@ class KcpSessionBlock final : public HandleBlock {
         s.outputDrops = core_->outputDrops();
         s.queuedPackets = packetCount_;
         s.waitingSegments = core_->waitingSegments();
-        s.pendingSendBytes = pendingMessage_.size();
         return s;
     }
+    std::size_t pendingSendBytes() const noexcept { return pendingMessage_.size(); }
     void drive(ConstBuffer const *packet = nullptr) noexcept {
         HandleRef<KcpSessionBlock> keep{this};
         if (stopping_)
@@ -1102,9 +1102,16 @@ class KcpWriteAwaiter {
 };
 } // namespace detail
 
+namespace detail { struct TestAccess; }
+
 class KcpSession : public detail::Handle<detail::KcpSessionBlock> {
     friend class KcpEndpoint;
+    friend struct detail::TestAccess;
     explicit KcpSession(detail::KcpSessionBlock *block) noexcept : Handle{block} {}
+    // Test-only: not part of the public API (see detail/test_access.hpp).
+    std::size_t pendingSendBytesForTest() const noexcept {
+        return isOpen() ? block().pendingSendBytes() : 0;
+    }
 
   public:
     KcpSession() noexcept = default; // 空句柄（isOpen() == false）

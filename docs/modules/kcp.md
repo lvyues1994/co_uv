@@ -24,7 +24,7 @@
 | `openSession(peer, conv, options)` / `openStream(...)` | 主动打开。stream API 会把 `core.stream=true`。同一 peer+conv 不能重复打开（`EADDRINUSE`）。IPv4 与 IPv4 映射的 IPv6（`::ffff:a.b.c.d`）视为不同对端。 |
 | `acceptPeer()` | `Result<KcpIncoming>`。仅当 `options.accept==true`。主动拉取未知 conv 的首包。 |
 | `openSession(incoming, options)` / `openStream(incoming, …)` | 把 candidate 升级为会话，并把首包喂进核心。incoming 只能用一次，且须属于该 endpoint、未过期。 |
-| `KcpSession::{sendMessage, recvMessage, drain, stats, abort}` | 消息模式。`KcpMessage` 即 `vector<char>`。`sendMessage` 按值：左值先拷贝。超过 `messageLimit` 时返回 `EMSGSIZE` 且不保留载荷。`stats().pendingSendBytes` 是尚未交给核心的待发送字节数。 |
+| `KcpSession::{sendMessage, recvMessage, drain, stats, abort}` | 消息模式。`KcpMessage` 即 `vector<char>`。`sendMessage` 按值：左值先拷贝。超过 `messageLimit` 时返回 `EMSGSIZE` 且不保留载荷。 |
 | `KcpStream::{readSome, write, drain, stats, abort}` | 字节流。`write` 返回 `Result<size_t>`。 |
 | `KcpSessionOptions` | 含 `core`、`immediateFlushAfterInput`（默认 true）、消息条数/字节高低水位与硬限制、输出队列上限、持续拥塞保护参数。 |
 

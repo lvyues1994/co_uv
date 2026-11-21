@@ -6,6 +6,7 @@
 #include <thread>
 #include <co2/co2.hpp>
 #include "test.hpp"
+#include "uvco/detail/test_access.hpp"
 #include "uvco/stream/tty.hpp"
 #include "uvco/core/run.hpp"
 #include "uvco/sync/timeout.hpp"
@@ -122,7 +123,7 @@ TEST_CASE("TTY write cancellation restores mode before uv_close") {
     auto made=uvco::Tty::duplicate(loop,p.slave); CHECK(made);
     Tty tty{std::move(*made)};
     CHECK(tty.setMode(uvco::TtyMode::Raw));
-    CHECK(tty.impl().mode()==uvco::TtyMode::Raw);
+    CHECK(uvco::detail::TestAccess::ttyMode(tty.impl())==uvco::TtyMode::Raw);
     auto* block=&tty.impl();
     uvco::detail::HandleRef<uvco::detail::TtyBlock> lease{block};
     std::vector<char> payload(128u*1024u,'x');
@@ -136,7 +137,7 @@ TEST_CASE("TTY write cancellation restores mode before uv_close") {
     CHECK(done.finished);
     auto r=uvco::detail::co2compat::TaskAccess::takeResult(task);
     CHECK(not r && (r.error()==uvco::Errc::canceled || r.error()==uvco::Errc::aborted));
-    CHECK(block->mode()==uvco::TtyMode::Normal);
+    CHECK(uvco::detail::TestAccess::ttyMode(*block)==uvco::TtyMode::Normal);
 }
 #ifdef __linux__
 namespace { int descriptors() { auto* dir=opendir("/proc/self/fd"); CHECK(dir); int n=0; while(readdir(dir)) ++n; closedir(dir); return n; } }

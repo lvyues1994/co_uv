@@ -126,7 +126,8 @@ if(UVCO_ENABLE_INSTALL)
             DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/uvco/kcp COMPONENT uvco)
     endif()
     install(TARGETS uvco EXPORT uvcoTargets COMPONENT uvco)
-    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT uvco)
+    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT uvco
+        PATTERN "uvco/detail/test_access.hpp" EXCLUDE)
     install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/uvco COMPONENT uvco)
     install(EXPORT uvcoTargets FILE uvcoTargets.cmake NAMESPACE uvco::
         DESTINATION ${_uvco_package_dir} COMPONENT uvco)

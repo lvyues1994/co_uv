@@ -1,6 +1,7 @@
 #include <new>
 #include <tuple>
 #include "test.hpp"
+#include "uvco/detail/test_access.hpp"
 #include "uvco/uvco.hpp"
 namespace {int mode=0;bool failAllocation=false;}
 extern "C" void* __real__Znwm(std::size_t);
@@ -19,19 +20,19 @@ TEST_CASE("Result factories preserve native init errors and map allocation failu
  uvco::Loop loop;
  mode=1;CHECK(uvco::Tcp::create(loop).error()==static_cast<uvco::Errc>(UV_EMFILE));
  CHECK(uvco::Tcp::open(loop,-1).error()==static_cast<uvco::Errc>(UV_EMFILE));
- mode=5;CHECK(uvco::Pipe::create(loop).error()==static_cast<uvco::Errc>(UV_EMFILE));
+ mode=5;CHECK(uvco::detail::TestAccess::createPipe(loop).error()==static_cast<uvco::Errc>(UV_EMFILE));
  CHECK(uvco::Pipe::open(loop,-1).error()==static_cast<uvco::Errc>(UV_EMFILE));
  mode=2;CHECK(uvco::Udp::create(loop).error()==static_cast<uvco::Errc>(UV_EMFILE));
  mode=3;CHECK(uvco::Timer::create(loop).error()==static_cast<uvco::Errc>(UV_EMFILE));
  mode=4;CHECK(uvco::DnsResolver::create(loop).error()==static_cast<uvco::Errc>(UV_EMFILE));mode=0;
  failAllocation=true;CHECK(uvco::Tcp::create(loop).error()==uvco::Errc::no_memory);
  failAllocation=true;CHECK(uvco::Tcp::open(loop,-1).error()==uvco::Errc::no_memory);
- failAllocation=true;CHECK(uvco::Pipe::create(loop).error()==uvco::Errc::no_memory);
+ failAllocation=true;CHECK(uvco::detail::TestAccess::createPipe(loop).error()==uvco::Errc::no_memory);
  failAllocation=true;CHECK(uvco::Pipe::open(loop,-1).error()==uvco::Errc::no_memory);
  failAllocation=true;CHECK(uvco::Udp::create(loop).error()==uvco::Errc::no_memory);
  failAllocation=true;CHECK(uvco::Timer::create(loop).error()==uvco::Errc::no_memory);
  failAllocation=true;CHECK(uvco::DnsResolver::create(loop).error()==uvco::Errc::no_memory);
- CHECK(uvco::Tcp::create(loop));CHECK(uvco::Pipe::create(loop));CHECK(uvco::Udp::create(loop));CHECK(uvco::Timer::create(loop));CHECK(uvco::DnsResolver::create(loop));
+ CHECK(uvco::Tcp::create(loop));CHECK(uvco::detail::TestAccess::createPipe(loop));CHECK(uvco::Udp::create(loop));CHECK(uvco::Timer::create(loop));CHECK(uvco::DnsResolver::create(loop));
 }
 
 namespace {

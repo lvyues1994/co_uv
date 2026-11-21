@@ -5,18 +5,16 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Changed
+- `Pipe::create`、`KcpSessionStats::pendingSendBytes`、`BufferedReader::lineScanBytes()` 与 `TtyBlock::mode()` 不再作为公开 API。`Pipe::open` 仍走可失败的内部工厂，初始化失败时返回错误且不接管 fd。回归测试通过 `uvco::detail::TestAccess`（`detail/test_access.hpp`，非公开）访问这些接口。`KcpEndpoint::abort()` 仍是公开接口。
 - 文档：`Process::wait()` 必须在 `close()` 之前取得；`close()` 之后再调用 `p.wait()` 是契约违规。已取得的等待在关闭已发起、子进程尚未退出时开始，仍立即返回 `aborted`。
 - 文档：`Timer::dueIn()` 仅在 `isActive()` 时有意义；`stop()` 之后仍返回 libuv 的剩余时间，可能非 0。
 - 文档：KCP 把 IPv4 与 IPv4 映射的 IPv6 视为不同对端；需要单一身份时由应用绑定 IPv4 或自行规范化地址。
 
 ### Added
-- `TtyBlock::mode()`：返回最近一次成功 `setMode` / 关闭恢复后的模式。
-- `KcpSessionStats::pendingSendBytes`：尚未交给核心的待发送载荷字节数。
 - `KcpEndpoint::abort(reason = aborted)`：停止共享 UDP 端点的收发泵并关闭底层 UDP，与 `KcpSession` / `KcpStream` 的 `abort` 对齐。端点句柄仍保持打开，直到显式 `close()`。
 - `DnsResolver()` 空句柄、移动赋值、`isOpen()` / `explicit operator bool()`。空对象上 `resolve()` 返回 `bad_descriptor`，`invalidate()` 为空操作，`cacheSize()` 为 0。移动赋值会释放目标原先的 resolver，并中止其中尚未完成的查询（与析构相同）。
 - `Timer()` 空句柄：`start()` / `tick()` 返回 `bad_descriptor`；查询接口在空对象上返回 0 / false，不崩溃。
 - `KcpSession()` / `KcpStream()` / `KcpEndpoint()` 空句柄：收发、accept 与 `openSession` / `openStream` 返回 `bad_descriptor`；`stats()` / 计数为 0，`abort()` 无效果。有挂起操作时移动赋值仍是契约违规（与其它 Handle 相同）。
-- `Pipe::create(loop)`：与 `Tcp::create` 一样，把 `uv_pipe_init` 失败和分配失败以 `Result` 返回，而不是在构造函数里走契约检查。
 - `uvco::join(JoinHandle&)`：解开 co2 `JoinHandle::join()` 返回的 `optional`；空值（已停止）与 `run()` 一样映射为 `Errc::canceled`。
 - 架构、模块设计、时序图与使用手册（见 [docs/README.md](docs/README.md)），以及可编译的 `examples/`（`UVCO_BUILD_EXAMPLES` 默认随测试打开，并注册为 ctest）。
 - 实验 KCP 可选 target（默认 OFF）：固定原样 vendor、纯核、消息/stream、共享 UDP endpoint 与有界显式 accept。
@@ -32,12 +30,12 @@
 ### Fixed
 - `SocketAddress::parse` / `ipv4` / `ipv6` 的 `std::string` 重载，以及 `Udp` 的组播 membership / interface / source 字符串，在含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后解析或加入错误的地址。
 - `Pipe::bind` / `Pipe::connect` 在路径含内嵌空字符时返回 `invalid_argument`，避免 `c_str()` 截断后绑到或连到错误的路径。
-- `BufferedReader::lineScanBytes()` 命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
+- `BufferedReader` 的行扫描计数（测试内部接口）命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
 - `Result<T>` 的拷贝赋值通过复制构造重建值，不再要求 `T` 可移动构造；也不再要求 `T` 可赋值。
 - Channel 接纳挂起的发送者时只把值 `push_back` 进 `std::deque`，不再析构后原地重建；插入失败时发送者节点始终持有活的 `T`。立即发送要求发送队列为空，避免新发送者插队。会合路径把值写入接收结果后再唤醒发送者；若最后把 `Result` 交给调用方时再抛异常，仅对可无抛移动构造的 `T` 保证交付与确认同时成立。
 - TTY 在内部 `uv_close` 路径（包括写取消）上会先恢复终端模式。libuv 1.50 自己也会在 close 时恢复 termios，因此回归测试检查的是 `TtyBlock` 记录的 mode，而不是只看 termios。
-- `BufferedReader::readLine` 记住已扫描位置，跨多次 `fill` 时不再从行首重扫。`lineScanBytes()` 报告累计扫描字节，便于核对。
+- `BufferedReader::readLine` 记住已扫描位置，跨多次 `fill` 时不再从行首重扫。
 - `whenAny` 的 `maxOf` 只计算一次后缀最大值，20 路及以上的 `int` 分支在 Clang 下可以编译。
 - `KcpSession::sendMessage` 在消息超过上限时先拒绝（`EMSGSIZE`），再接受所有权，超长载荷不再留在会话里。
 - `KcpEndpoint::localAddress` 在内部 UDP 因收包错误或 `abort` 已关闭后返回 `bad_descriptor`，不再因访问空 UDP 句柄而中止进程。

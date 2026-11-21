@@ -44,15 +44,15 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 
 | 名称 | 说明 |
 | --- | --- |
-| `Pipe(loop)` / `Pipe::create(loop)` | 构造即初始化；`create` 在 `uv_pipe_init` 或分配失败时返回错误。 |
-| `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则；先 `create()`，失败不接管 fd。 |
+| `Pipe(loop)` | 构造即初始化。 |
+| `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则；初始化失败时返回错误，不接管 fd。 |
 | `bind(path)` / `connect(path)` | 路径含内嵌空字符时返回 `invalid_argument`。取消 connect 同样关闭整个 Pipe。 |
 | `localName()` / `peerName()` | `Result<string>`。 |
 
 ### Listener 与 BufferedReader
 
 - `TcpListener` / `PipeListener`：只暴露 bind/listen/accept/close 与本地地址，accept 仍返回 Tcp/Pipe。
-- `BufferedReader<Stream>(stream)`：`readExactly(n)` / `readLine(maxLength)` / `readToEnd(maxBytes)` → `Result<string>`。readLine 不含 LF、保留 CR；EOF 先交付末尾未换行行，再返回 `eof`。跨多次填充时从上次扫描处继续，不从行首重扫。`lineScanBytes()` 累计实际检查过的字节：命中换行时计到分隔符（含），未命中时计到当前缓冲区末尾。cap/EOF/取消保留未消费缓冲，可用更大 cap 重试。`readLine` / `readExactly` / `readToEnd` 在入口遵守先停止规则：token 已请求时立即返回 `canceled`，不消费缓冲。reader 与 stream 必须活过操作；不得并发，也不得绕过 reader 直接读底层流。
+- `BufferedReader<Stream>(stream)`：`readExactly(n)` / `readLine(maxLength)` / `readToEnd(maxBytes)` → `Result<string>`。readLine 不含 LF、保留 CR；EOF 先交付末尾未换行行，再返回 `eof`。跨多次填充时从上次扫描处继续，不从行首重扫。cap/EOF/取消保留未消费缓冲，可用更大 cap 重试。`readLine` / `readExactly` / `readToEnd` 在入口遵守先停止规则：token 已请求时立即返回 `canceled`，不消费缓冲。reader 与 stream 必须活过操作；不得并发，也不得绕过 reader 直接读底层流。
 
 ## 语义
 

@@ -92,8 +92,10 @@ class TtyBlock final : public StreamBlock {
         if (status == 0) mode_ = mode;
         return fromStatus(status);
     }
-    TtyMode mode() const noexcept { return mode_; }
   private:
+    friend struct TestAccess;
+    // Test-only diagnostic of the last mode uvco applied. See detail/test_access.hpp.
+    TtyMode mode() const noexcept { return mode_; }
     uv_handle_t* uvHandle() noexcept override { return reinterpret_cast<uv_handle_t*>(&tty_); }
     Result<StreamBlock*> newPeer() noexcept override {
         UVCO_CONTRACT_FAIL("TTY has no accept peers");

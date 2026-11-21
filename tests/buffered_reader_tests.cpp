@@ -2,6 +2,7 @@
 #include <cstring>
 #include <co2/co2.hpp>
 #include "test.hpp"
+#include "uvco/detail/test_access.hpp"
 #include "uvco/uvco.hpp"
 namespace {
 struct Source {
@@ -48,7 +49,7 @@ TEST_CASE("BufferedReader readLine scans only new bytes across many fills"){
  CHECK(uvco::run(loop,longLine(reader)));
  // Source delivers 2 bytes per fill, so 101 fills (200 'a's and '\n'). A cursor
  // examines about 201 bytes; rescanning from the line start examines ~10k.
- CHECK(reader.lineScanBytes() <= 400);
+ CHECK(uvco::detail::TestAccess::lineScanBytes(reader) <= 400);
 }
 
 
@@ -68,7 +69,7 @@ TEST_CASE("BufferedReader lineScanBytes counts only through each delimiter") {
     Source source{std::string(4096, '\n'), 0, false, false, 4096};
     uvco::BufferedReader<Source> reader{source};
     CHECK(uvco::run(loop, readManyLines(reader, 4096)) == 4096);
-    CHECK(reader.lineScanBytes() == 4096);
+    CHECK(uvco::detail::TestAccess::lineScanBytes(reader) == 4096);
 }
 
 auto readLineOnce(uvco::BufferedReader<Source>& reader)

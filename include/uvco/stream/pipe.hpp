@@ -97,23 +97,18 @@ inline Result<std::string> pipeName(uv_pipe_t const* const pipe, PipeNameFn cons
 
 } // namespace detail
 
+namespace detail { struct TestAccess; }
+
 class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
     using Base = detail::StreamHandle<detail::PipeBlock, Pipe>;
 
   public:
     Pipe() noexcept = default; // 空句柄
     explicit Pipe(Loop& loop) : Base{new detail::PipeBlock{loop}} {}
-    static Result<Pipe> create(Loop& loop) {
-        std::unique_ptr<detail::PipeBlock> block;
-        try { block.reset(new detail::PipeBlock{loop, false}); }
-        catch (std::bad_alloc const&) { return Errc::no_memory; }
-        int const status = block->init();
-        if (status < 0) return static_cast<Errc>(status);
-        return Pipe{block.release()};
-    }
 
     // Ownership transfers only on success. On failure caller retains fd;
     // native open may still have changed descriptor flags (e.g. nonblocking).
+    // Uses the internal fallible create() so init/allocation failures do not abort.
     static Result<Pipe> open(Loop& loop, uv_file fd) {
         auto stream = create(loop);
         if (not stream) return stream.error();
@@ -137,6 +132,17 @@ class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
     uv_pipe_t* raw() const noexcept { return block().pipe(); }
 
   private:
+    friend struct detail::TestAccess;
+    // Internal fallible factory. Not part of the public API; Pipe::open is the
+    // public path. Tests reach it through detail::TestAccess (test_access.hpp).
+    static Result<Pipe> create(Loop& loop) {
+        std::unique_ptr<detail::PipeBlock> block;
+        try { block.reset(new detail::PipeBlock{loop, false}); }
+        catch (std::bad_alloc const&) { return Errc::no_memory; }
+        int const status = block->init();
+        if (status < 0) return static_cast<Errc>(status);
+        return Pipe{block.release()};
+    }
     explicit Pipe(detail::PipeBlock* const block) noexcept : Base{block} {}
     template <class, class> friend class detail::AcceptAwaiter;
 };

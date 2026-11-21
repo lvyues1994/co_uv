@@ -6,6 +6,7 @@
 #endif
 #include <uvco/uvco.hpp>
 #include "test.hpp"
+#include "uvco/detail/test_access.hpp"
 #ifdef UVCO_TEST_KCP_PENDING_SENDS
 extern "C" int __wrap_uv_udp_try_send(uv_udp_t *, uv_buf_t const[], unsigned, sockaddr const *) {
     return UV_EAGAIN;
@@ -393,11 +394,11 @@ TEST_CASE("KCP oversized sendMessage rejects before taking ownership") {
     CHECK(s);
     auto const r = run(loop, sendOversized(*s, KcpMessage(5, 'x')));
     CHECK(not r && r.error() == static_cast<Errc>(UV_EMSGSIZE));
-    CHECK(s->stats().pendingSendBytes == 0);
+    CHECK(detail::TestAccess::pendingSendBytes(*s) == 0);
     CHECK(s->stats().queuedPackets == 0);
     CHECK(s->stats().admissions == 0);
     run(loop, sendOne(*s, KcpMessage(4, 'y')));
-    CHECK(s->stats().pendingSendBytes == 0);
+    CHECK(detail::TestAccess::pendingSendBytes(*s) == 0);
     CHECK(s->stats().admissions >= 1);
     run(loop, closeH(*s));
     run(loop, closeH(*a));
@@ -417,11 +418,11 @@ TEST_CASE("KCP oversized sendMessage after pre-cancel or abort reports state fir
     stop.request_stop();
     auto r = run(loop, sendOversized(*s, KcpMessage(5, 'x')), stop.get_token());
     CHECK(not r && r.error() == Errc::canceled);
-    CHECK(s->stats().pendingSendBytes == 0);
+    CHECK(detail::TestAccess::pendingSendBytes(*s) == 0);
     s->abort();
     r = run(loop, sendOversized(*s, KcpMessage(5, 'x')));
     CHECK(not r && r.error() == Errc::aborted);
-    CHECK(s->stats().pendingSendBytes == 0);
+    CHECK(detail::TestAccess::pendingSendBytes(*s) == 0);
     run(loop, closeH(*s));
     run(loop, closeH(*a));
     run(loop, closeH(*b));

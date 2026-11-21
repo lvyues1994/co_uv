@@ -5,6 +5,7 @@
 #include "uvco/core/result.hpp"
 #include "uvco/stream/buffer.hpp"
 namespace uvco {
+namespace detail { struct TestAccess; }
 // Optional pull-stream adapter. Reader and stream must outlive every operation;
 // no concurrent reader operations or direct reads from the underlying stream.
 // Cap/EOF/cancellation errors retain already buffered, unconsumed bytes.
@@ -67,9 +68,10 @@ template<class Stream> class BufferedReader {
         }
     } CO2_END
     std::size_t bufferedBytes() const noexcept{return available();}
-    // 累计实际检查过的字节：命中分隔符时计到分隔符（含），未命中时计到缓冲区末尾。
-    std::size_t lineScanBytes() const noexcept{return lineScanBytes_;}
   private:
+    friend struct detail::TestAccess;
+    // Test-only diagnostic: bytes actually examined. See detail/test_access.hpp.
+    std::size_t lineScanBytes() const noexcept{return lineScanBytes_;}
     std::size_t available() const noexcept{return data_.size()-offset_-pendingTail_;}
     Result<std::string> take(std::size_t n,std::size_t delimiter){
         std::string result{data_.data()+offset_,n};offset_+=n+delimiter;
