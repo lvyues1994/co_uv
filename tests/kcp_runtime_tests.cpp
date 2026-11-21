@@ -440,9 +440,13 @@ TEST_CASE("KCP oversized sendMessage on a busy slot reports busy first") {
     detail::RunCompletion completion{loop};
     Errc error = Errc::aborted;
     CHECK(s.state().beginSend(completion.handle(), {}, KcpMessage(4, 'y'), error));
+    if (not completion.finished)
+        loop.runUntilStopped(completion.finished);
+    CHECK(completion.finished);
     Errc second = Errc::aborted;
     CHECK(not s.state().beginSend(completion.handle(), {}, KcpMessage(5, 'x'), second));
     CHECK(second == Errc::busy);
+    CHECK(s.state().takeSend());
     run(loop, closeH(s));
     run(loop, closeH(*a));
     run(loop, closeH(*b));
