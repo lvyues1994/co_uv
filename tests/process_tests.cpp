@@ -179,6 +179,20 @@ TEST_CASE("regression: unstarted wait survives close") {
  {auto c=p->close();}uvco::drain(loop);
  auto r=uvco::run(loop,delayedWait(op));CHECK(not r && r.error()==uvco::Errc::aborted);
 }
+TEST_CASE("wait started after beginClose returns aborted without waiting for exit") {
+ uvco::Loop loop;uvco::ProcessOptions o=sleeper();o.args={"sleep","2"};
+ auto p=uvco::spawn(loop,o);CHECK(p);
+ auto const pid=p->pid();auto op=p->wait();
+ {auto c=p->close();}
+ auto const start=std::chrono::steady_clock::now();
+ auto r=uvco::run(loop,delayedWait(op));
+ auto const ms=std::chrono::duration_cast<std::chrono::milliseconds>(
+     std::chrono::steady_clock::now()-start).count();
+ CHECK(not r && r.error()==uvco::Errc::aborted);
+ CHECK(ms < 200);
+ CHECK(::kill(pid,SIGKILL)==0);
+ uvco::drain(loop);
+}
 TEST_CASE("process detach transfers responsibility explicitly") {
  uvco::Loop loop;auto p=uvco::spawn(loop,sleeper());CHECK(p);
  auto pid=p->detach();CHECK(not p->isOpen());uvco::drain(loop);

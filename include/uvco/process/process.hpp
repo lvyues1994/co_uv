@@ -79,9 +79,13 @@ class ProcessBlock final : public HandleBlock {
         UVCO_CONTRACT_CHECK(slot_.idle());
         slot_.begin();
         opBegin();
-        slot_.set(closing() ? Result<ExitStatus>{Errc::aborted} :
+        // beginClose sets teardown_ before uv_close: closing() is still false
+        // while the child is running, but a wait started now must not block
+        // until exit just to report aborted.
+        bool const aborting = closing() || teardown_;
+        slot_.set(aborting ? Result<ExitStatus>{Errc::aborted} :
                   stopped ? Result<ExitStatus>{Errc::canceled} : Result<ExitStatus>{exit_});
-        if (closing() || stopped || exited_) return false;
+        if (aborting || stopped || exited_) return false;
         slot_.pend(waiter);
         return true;
     }

@@ -13,7 +13,7 @@
 | `ProcessOptions` | `file`；`args` **不含** argv[0]（永远是 file）；`env` + `inheritEnv`（空 env 且 inheritEnv=false 表示空环境）；`cwd`；`stdio`（默认忽略三路）；`detached`；`privateGroup`（POSIX 新 session/group）；`setUid`/`setGid`。 |
 | `ProcessStdio::ignore()` / `inherit(fd)` / `inherit(Pipe&)` / `createPipe(pipe, childReads, childWrites)` | 方向按**子进程**视角。父端 Pipe 须在同一 Loop 上已初始化且尚未打开对端。 |
 | `spawn(loop, options)` | `Result<Process>`。 |
-| `wait()` | `Result<ExitStatus>`。`ExitStatus::{exitStatus, termSignal}`。同时只能有一个 wait。 |
+| `wait()` | `Result<ExitStatus>`。`ExitStatus::{exitStatus, termSignal}`。同时只能有一个 wait。`close()` 已经发起但子进程尚未退出时，新的 wait 立即返回 `aborted`。 |
 | `kill(signal)` | 向该子进程发信号。已退出为 `ESRCH`，正在关闭为 `aborted`。 |
 | `signalGroup(signal)` | POSIX 且 `privateGroup`（或 spawn 时 detached 导致的私有组）时，向进程组发信号。不是严格 containment。Windows 为 `ENOTSUP`。leader 已退出/回收后拒绝旧 PGID。缺少 `WNOWAIT` 时可能 `ENOTSUP`。 |
 | `detach()` | 停止监视并把 OS 回收责任交给调用者，返回 pid。 |
@@ -24,7 +24,7 @@
 
 ## 语义
 
-- **析构**：若子进程仍在跑，交给后台 **reap-only** 控制块（仍 ref 住 loop），**不发信号**。`close()` 中止挂起的 wait，并等到退出后才完成关闭。
+- **析构**：若子进程仍在跑，交给后台 **reap-only** 控制块（仍 ref 住 loop），**不发信号**。`close()` 中止挂起的 wait（以及之后才开始的 wait），并等到退出后才完成关闭。
 - **detach()**：唯一把回收责任交给调用者的路径。
 - **`~Loop`**：等待所有未 detach 的子进程退出，**可能永远阻塞**。需要时先 `kill` 再关闭。
 - **取消 wait**：只结束这次等待，**不杀**子进程。子进程继续由默认回收路径负责。
