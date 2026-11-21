@@ -961,6 +961,41 @@ TEST_CASE("whenAny: branches on another thread; cancellation crosses threads") {
     }
 }
 
+using Any20 = uvco::Result<uvco::WhenAnyResult<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int>>;
+
+auto twentyReadyInts()
+    CO2_BEG(co2::Task<Any20>, (), uvco::Result<uvco::WhenAnyResult<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int>> r;) {
+    CO2_AWAIT_SET(r, uvco::whenAny(readyValue(0),
+                                   readyValue(1),
+                                   readyValue(2),
+                                   readyValue(3),
+                                   readyValue(4),
+                                   readyValue(5),
+                                   readyValue(6),
+                                   readyValue(7),
+                                   readyValue(8),
+                                   readyValue(9),
+                                   readyValue(10),
+                                   readyValue(11),
+                                   readyValue(12),
+                                   readyValue(13),
+                                   readyValue(14),
+                                   readyValue(15),
+                                   readyValue(16),
+                                   readyValue(17),
+                                   readyValue(18),
+                                   readyValue(19)));
+    CO2_RETURN(std::move(r));
+}
+CO2_END
+
+TEST_CASE("whenAny: 20 int branches compile and the first ready value wins") {
+    uvco::Loop loop;
+    auto const r = uvco::run(loop, twentyReadyInts());
+    CHECK(r && r->index() == 0U);
+    CHECK(r->get<0>() == 0);
+}
+
 // ================================================================ timeout
 
 auto timed(uvco::Loop& loop, std::chrono::milliseconds limit, co2::Task<uvco::Result<int>> task)

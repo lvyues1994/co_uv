@@ -24,6 +24,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- `whenAny` 的 `maxOf` 只计算一次后缀最大值，20 路及以上的 `int` 分支在 Clang 下可以编译。
 - `KcpSession::sendMessage` 在消息超过上限时先拒绝（`EMSGSIZE`），再接受所有权，超长载荷不再留在会话里。
 - `KcpEndpoint::localAddress` 在内部 UDP 因收包错误或 `abort` 已关闭后返回 `bad_descriptor`，不再因访问空 UDP 句柄而中止进程。
 - `Process::wait` 在 `close` 已经发起但子进程尚未退出时立即返回 `aborted`，不再等到进程退出。

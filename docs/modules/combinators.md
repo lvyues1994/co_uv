@@ -10,7 +10,7 @@
 
 | 名称 | 说明 |
 | --- | --- |
-| `whenAny(a, b, …)` | 异构，任意 awaitable（Task 须移入）。成功类型是带索引的变体（`WhenAnyResult`），`Result<U>` 解包为 `U`，void 无载荷。 |
+| `whenAny(a, b, …)` | 异构，任意 awaitable（Task 须移入）。成功类型是带索引的变体（`WhenAnyResult`），`Result<U>` 解包为 `U`，void 无载荷。内部存储尺寸只计算一次后缀最大值，20 路及以上在 Clang 下也可编译。 |
 | `whenAny(vector<A>)` | 同类型非空范围，成功值为 `{index, value}`（void 范围只有 index）。 |
 | `whenAllResults(a, b, …)` | 全部成功后得到 `Result<tuple<成功值…>>`，void 元素省略。 |
 | `whenAllResults(vector<A>)` | `Result<vector<T>>`；void 范围得到 `Result<void>`；空范围成功。 |

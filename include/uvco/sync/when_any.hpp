@@ -73,7 +73,9 @@ template <> struct AlignOrOne<void> : std::integral_constant<std::size_t, 1U> {}
 
 constexpr std::size_t maxOf() noexcept { return 1U; }
 template <class... N> constexpr std::size_t maxOf(std::size_t const first, N const... rest) noexcept {
-    return first > maxOf(rest...) ? first : maxOf(rest...);
+    // 只计算一次后缀：两次递归会让 Clang 在约 20 路分支时打到 constexpr step 上限。
+    std::size_t const tail = maxOf(rest...);
+    return first > tail ? first : tail;
 }
 
 template <class T> struct AddLRef { using type = T&; };
