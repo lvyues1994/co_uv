@@ -37,10 +37,12 @@
 //   - 取消：已请求停止 → UV_ECANCELED（即使可以立即完成；值不被发送 / 不被取走）；
 //     挂起中 stop_token 被请求 → UV_ECANCELED 并离开队列。已被唤醒者结果不变。
 //   - trySend / tryRecv：不挂起；无法立即完成时 UV_EAGAIN（trySend 失败时不移动实参）。
-//   - 异常：recvNow 先把队首移动构造成 Result，成功后再出队并接纳发送者。
-//     返回 Result 时再抛不会丢掉已接纳的发送。T 只需可移动构造，不要求可赋值。
-//     接纳发送者失败时接收仍然成功，发送者留在队列中，必要时用析构+原地构造移回，
-//     若这次移回也抛，载荷可能丢失（基本保证）。
+//   - 异常：recvNow 先把队首（或会合时发送者的值）移动构造成 Result，成功后再出队
+//     或唤醒发送者。接纳挂起的发送者时只做 buffer_.push_back(std::move(sender.value))：
+//     deque 在尾部插入有强保证，失败则容器不变，发送者节点始终持有活的 T，留在队列中。
+//     立即发送路径要求发送队列为空，避免新发送者插队。T 只需可移动构造，不要求可赋值。
+//     会合路径上，若最后把已构造成功的 Result 再移动交给调用方时抛异常，发送者可能
+//     已被唤醒；仅当 std::is_nothrow_move_constructible<T> 时保证交付与确认同时成立。
 //   - 带着等待者销毁 Channel 是契约违规。
 
 namespace uvco {
@@ -151,7 +153,7 @@ template <class T> class Channel {
                 return false;
             }
             if (not channel.buffer_.empty() || not channel.senders_.empty()) {
-                resetResult(node_.result, channel.recvNow());
+                channel.recvNow(node_.result);
                 return false;
             }
             if (channel.closed_) {
@@ -189,7 +191,7 @@ template <class T> class Channel {
     }
 
     bool canSendNow() const noexcept {
-        return not receivers_.empty() || buffer_.size() < capacity_;
+        return senders_.empty() && (not receivers_.empty() || buffer_.size() < capacity_);
     }
 
     // 前置：canSendNow()。先完成可能抛异常的构造/移动，再出队唤醒，避免孤立等待者。
@@ -203,35 +205,33 @@ template <class T> class Channel {
         buffer_.emplace_back(std::forward<U>(value));
     }
 
-    // 前置：缓冲非空或有挂起的发送者。
-    Result<T> recvNow() {
+    // 前置：缓冲非空或有挂起的发送者。先把交付值写入 out，再出队或唤醒发送者。
+    void recvNow(Result<T>& out) {
         if (buffer_.empty()) {
             // 会合（或缓冲恰好被取空）：直接从队首发送者取值。
             auto& sender = static_cast<SendNode&>(*senders_.front());
-            Result<T> result{std::move(sender.value)};
+            resetResult(out, std::move(sender.value));
             senders_.wakeFront(0);
-            return result;
+            return;
         }
-        // 先把队首移动构造成 Result，成功后再出队。随后再接纳挂起的发送者。
-        // 这样返回 Result 时抛异常不会把已接纳的发送弹掉，也不要求 T 可赋值。
-        Result<T> result{std::move(buffer_.front())};
+        resetResult(out, std::move(buffer_.front()));
         buffer_.pop_front();
         if (not senders_.empty() && buffer_.size() < capacity_) {
             auto& sender = static_cast<SendNode&>(*senders_.front());
             try {
-                T admitted{std::move(sender.value)};
-                try {
-                    buffer_.push_back(std::move(admitted));
-                } catch (...) {
-                    sender.value.~T();
-                    ::new (static_cast<void*>(&sender.value)) T(std::move(admitted));
-                    throw;
-                }
+                // deque 在尾部插入有强保证：移动构造抛异常时容器不变，
+                // 源对象仍是活的 T（可能处于移后状态），无需析构+原地重建。
+                buffer_.push_back(std::move(sender.value));
                 senders_.wakeFront(0);
             } catch (...) {
-                // 接收已经成功。接纳失败时发送者留在队列中，载荷可能丢失。
+                // 接收已经成功。接纳失败时发送者留在队列中，节点始终持有活的 T。
             }
         }
+    }
+
+    Result<T> recvNow() {
+        Result<T> result{Errc::again};
+        recvNow(result);
         return result;
     }
 

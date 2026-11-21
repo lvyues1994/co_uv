@@ -1398,6 +1398,116 @@ TEST_CASE("Channel supports move-only values that are not move-assignable") {
     static_cast<void>(ch.close());
 }
 
+auto channelAdmissionKeepsLiveSender(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<ThrowOnCopyOrMove> ch{loop, 1};
+            co2::Task<uvco::Result<void>> tx;
+            uvco::detail::RunCompletion txDone{loop};) {
+    // Admission: Result takes the front (move 1), then push_back of the queued
+    // sender throws (move 3). A restore move would be move 4 and also throw.
+    // The receive of 1 still succeeds, and sender 2 stays queued with a live T.
+    CHECK(ch.trySend(ThrowOnCopyOrMove{1}));
+    tx = sendThrowing(ch, 2);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
+    CHECK(not txDone.finished);
+    ThrowOnCopyOrMove::throwOn(3, 4);
+    {
+        auto first = ch.tryRecv();
+        CHECK(first && first->value == 1);
+    }
+    ThrowOnCopyOrMove::resetMoves();
+    CHECK(not txDone.finished);
+    {
+        auto second = ch.tryRecv();
+        CHECK(second && second->value == 2);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone.finished);
+    CHECK(uvco::detail::co2compat::TaskAccess::takeResult(tx));
+}
+CO2_END
+
+TEST_CASE("Channel: failed admission leaves a live queued sender") {
+    uvco::Loop loop;
+    uvco::run(loop, channelAdmissionKeepsLiveSender(loop));
+}
+
+auto channelFifoAfterFailedAdmission(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<ThrowOnCopyOrMove> ch{loop, 1};
+            co2::Task<uvco::Result<void>> tx;
+            uvco::detail::RunCompletion txDone{loop};
+            uvco::Result<void> jumped{uvco::Errc::again};) {
+    CHECK(ch.trySend(ThrowOnCopyOrMove{1}));
+    tx = sendThrowing(ch, 2);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
+    CHECK(not txDone.finished);
+    ThrowOnCopyOrMove::throwOn(2, 2);
+    {
+        auto first = ch.tryRecv();
+        CHECK(first && first->value == 1);
+    }
+    ThrowOnCopyOrMove::resetMoves();
+    CHECK(not txDone.finished);
+    CHECK(ch.size() == 0U);
+    jumped = ch.trySend(ThrowOnCopyOrMove{3});
+    CHECK(not jumped && jumped.error() == uvco::Errc::again);
+    {
+        auto second = ch.tryRecv();
+        CHECK(second && second->value == 2);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone.finished);
+    CHECK(uvco::detail::co2compat::TaskAccess::takeResult(tx));
+    CHECK(ch.trySend(ThrowOnCopyOrMove{3}));
+    {
+        auto third = ch.tryRecv();
+        CHECK(third && third->value == 3);
+    }
+}
+CO2_END
+
+TEST_CASE("Channel: trySend does not overtake a queued sender") {
+    uvco::Loop loop;
+    uvco::run(loop, channelFifoAfterFailedAdmission(loop));
+}
+
+auto channelFourthMoveAtReturn(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<ThrowOnCopyOrMove> ch{loop, 1};
+            co2::Task<uvco::Result<void>> tx;
+            co2::Task<uvco::Result<int>> rx;
+            uvco::detail::RunCompletion txDone{loop};
+            bool threw = false;) {
+    CHECK(ch.trySend(ThrowOnCopyOrMove{1}));
+    tx = sendThrowing(ch, 2);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone.handle(), {});
+    CHECK(not txDone.finished);
+    // After the redesign, admitting the sender is move 2. Moves 3 and 4 are
+    // the return of RecvAwaiter and the assignment into the caller's Result.
+    // Those happen after sender 2 is already safely in the buffer.
+    ThrowOnCopyOrMove::throwOn(3, 4);
+    rx = recvThrowing(ch);
+    try {
+        static_cast<void>(uvco::run(loop, std::move(rx)));
+        ThrowOnCopyOrMove::resetMoves();
+    } catch (std::runtime_error const&) {
+        threw = true;
+        ThrowOnCopyOrMove::resetMoves();
+    }
+    CHECK(threw);
+    {
+        auto leftover = ch.tryRecv();
+        CHECK(leftover && leftover->value == 2);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone.finished);
+    CHECK(uvco::detail::co2compat::TaskAccess::takeResult(tx));
+}
+CO2_END
+
+TEST_CASE("Channel: a throw on the return-move of Result still leaves message 2") {
+    uvco::Loop loop;
+    uvco::run(loop, channelFourthMoveAtReturn(loop));
+}
+
 
 } // namespace
 
