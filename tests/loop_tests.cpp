@@ -6,6 +6,7 @@
 
 #include "test.hpp"
 #include "uvco/core.hpp"
+#include "uvco/sync.hpp"
 
 namespace {
 
@@ -131,6 +132,30 @@ TEST_CASE("run() maps a co2-stopped task to Errc::canceled") {
     co2::stop_source source;
     source.request_stop();
     auto const r = uvco::run(loop, hopsUntilStop(loop), source.get_token());
+    CHECK(not r);
+    CHECK(r.error() == uvco::Errc::canceled);
+}
+
+auto waitForEvent(uvco::Event& ev)
+    CO2_BEG(co2::Task<uvco::Result<void>>, (ev), uvco::Result<void> r;) {
+    CO2_AWAIT_SET(r, ev.wait());
+    CO2_RETURN(r);
+}
+CO2_END
+
+TEST_CASE("drain processes a same-thread cancel posted after the loop went idle") {
+    uvco::Loop loop;
+    uvco::Event ev{loop};
+    co2::stop_source source;
+    uvco::detail::RunCompletion done{loop};
+    auto task = waitForEvent(ev);
+    uvco::detail::co2compat::TaskAccess::start(task, done.handle(), source.get_token());
+    uvco::drain(loop);
+    CHECK(not done.finished);
+    source.request_stop();
+    uvco::drain(loop);
+    CHECK(done.finished);
+    auto const r = uvco::detail::co2compat::TaskAccess::takeResult(task);
     CHECK(not r);
     CHECK(r.error() == uvco::Errc::canceled);
 }

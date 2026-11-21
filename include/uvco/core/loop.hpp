@@ -290,11 +290,30 @@ class Loop final : public co2::Scheduler {
 
     // 运行直到 loop 无事可做：没有活动的句柄 / 请求、没有排队的协程、没有存活的
     // KeepAlive。返回时不保证别的线程不再投递——那样的线程必须持有 KeepAlive。
+    //
+    // post()/schedule() 可在任意线程调用，只能 uv_async_send，不能 uv_ref（非线程
+    // 安全）。若 async_ 已被 unref，新的 UV_RUN_DEFAULT 会把 loop 看成空闲并立刻
+    // 返回，已入队的回调（同线程取消就是这样投递的）会被丢掉。进入 uv_run 前若
+    // 队列非空，在 loop 线程上引用并再发送一次。
     void runUntilIdle() {
         UVCO_CONTRACT_CHECK(isLoopThread());
         UVCO_CONTRACT_CHECK(not running_);
         running_ = true;
-        while (uv_run(&loop_, UV_RUN_DEFAULT) != 0) {
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> lock{mutex_};
+                if (callbacks_ != nullptr || not remote_.empty()) {
+                    uv_ref(reinterpret_cast<uv_handle_t*>(&async_));
+                    uv_async_send(&async_);
+                }
+            }
+            if (uv_run(&loop_, UV_RUN_DEFAULT) != 0)
+                continue;
+            std::lock_guard<std::mutex> lock{mutex_};
+            if (callbacks_ == nullptr && remote_.empty())
+                break;
+            uv_ref(reinterpret_cast<uv_handle_t*>(&async_));
+            uv_async_send(&async_);
         }
         running_ = false;
     }

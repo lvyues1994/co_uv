@@ -19,7 +19,7 @@
 | `stop()` | 停止当前 `uv_run`（内部给 `run` 用）。 |
 | `run(loop, task, token = {})` | 驱动到 Task 完成，返回 `T` 或重抛。Task 已停止时 `Result` 返回 `Errc::canceled`，其它类型抛 `std::system_error(Errc::canceled)`。不可重入。 |
 | `join(handle)` | 解开 `JoinHandle::join()` 的 `optional`，映射规则与 `run()` 相同。 |
-| `drain(loop)` | 跑到无活动句柄/请求、无排队协程、无 KeepAlive。 |
+| `drain(loop)` | 跑到无活动句柄/请求、无排队协程、无 KeepAlive。进入 `uv_run` 前会处理已排队的 `post`/`schedule` 回调，因此同线程在 loop 空闲后投递的取消不会被丢掉。 |
 | `Errc` | libuv 负错误码 + `aborted`。 |
 | `strerror` / `errorName` / `make_error_code` | 错误文案与 `std::error_code`（category `"uv"`）。 |
 | `Result<T>` / `Result<void>` | 见下表与 [architecture.md §6](../architecture.md)。 |

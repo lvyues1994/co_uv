@@ -31,7 +31,8 @@
 //
 // drain(loop)：运行直到 loop 无事可做——没有活动的句柄 / 请求、没有排队的协程、没有存活的
 // Loop::KeepAlive（例如 spawn 到 loop 上的根 Task、还开着的服务端）。把工作交给别的线程
-// 再投递回来的代码必须持有 KeepAlive，否则 drain() 可能在投递到达之前返回。
+// 再投递回来的代码必须持有 KeepAlive，否则 drain() 可能在投递到达之前返回。已经排进
+// post()/schedule() 的回调（包括 loop 空闲后同线程投递的取消）会在进入 uv_run 前被处理。
 
 namespace uvco {
 namespace detail {
