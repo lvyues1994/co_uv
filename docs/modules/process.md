@@ -14,7 +14,7 @@
 | `ProcessStdio::ignore()` / `inherit(fd)` / `inherit(Pipe&)` / `createPipe(pipe, childReads, childWrites)` | 方向按**子进程**视角。父端 Pipe 须在同一 Loop 上已初始化且尚未打开对端。 |
 | `spawn(loop, options)` | `Result<Process>`。 |
 | `wait()` | `Result<ExitStatus>`。`ExitStatus::{exitStatus, termSignal}`。同时只能有一个 wait。必须在 `close()` 之前取得 awaiter；`close()` 之后再调用 `p.wait()` 是契约违规。已经取得的等待在 `close()` 已发起、子进程尚未退出时开始，立即返回 `aborted`。 |
-| `kill(signal)` | 向该子进程发信号。已退出为 `ESRCH`，正在关闭为 `aborted`。 |
+| `kill(signal)` | 向该子进程发信号。已退出为 `ESRCH`。必须在 `close()` 之前调用；`close()` 已经把控制块移走，之后再调用 `p.kill()` 是契约违规，会终止调用进程。文档此前写的“正在关闭为 `aborted`”只适用于仍持有控制块的关闭过程，不适用于 `close()` 之后的原 `Process` 对象。 |
 | `signalGroup(signal)` | POSIX 且 `privateGroup`（或 spawn 时 detached 导致的私有组）时，向进程组发信号。不是严格 containment。Windows 为 `ENOTSUP`。leader 已退出/回收后拒绝旧 PGID。缺少 `WNOWAIT` 时可能 `ENOTSUP`。 |
 | `detach()` | 停止监视并把 OS 回收责任交给调用者，返回 pid。 |
 | `communicate(loop, options, io = {})` | `Task<Result<CaptureResult>>`。同时写 stdin、读 stdout/stderr、等退出。 |
