@@ -1177,6 +1177,7 @@ auto channelExceptionSafety(uvco::Loop& loop)
             uvco::detail::RunCompletion txDone{loop};
             uvco::detail::RunCompletion txDone2{loop};
             uvco::detail::RunCompletion txDone3{loop};
+            uvco::detail::RunCompletion txDone4{loop};
             bool threw;) {
     // 1. sendNow throws while a receiver is queued: the receiver must stay queued.
     rx = recvThrowing(ch0);
@@ -1226,16 +1227,14 @@ auto channelExceptionSafety(uvco::Loop& loop)
         CHECK(sr);
     }
 
-    // 3. recvNow: first move (sender into buffer) succeeds, second move (front into
-    // Result) throws. The sender's pushed value must be restored, not destroyed.
-    // If the catch only pop_back()s, the sender is left moved-from and the next
-    // values are 1 then -1 instead of 1 then 2.
+    // 3. Constructing Result from the front throws: the sender is not admitted
+    // and its payload stays intact. After the failed recv, values are 1 then 2.
     CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
     tx = sendThrowing(ch1, 2);
     uvco::detail::co2compat::TaskAccess::start(tx, txDone2.handle(), {});
     CHECK(not txDone2.finished);
     threw = false;
-    ThrowOnCopyOrMove::throwOn(2, 2); // allow push_back, throw on Result{front}
+    ThrowOnCopyOrMove::throwOn(1, 1);
     try {
         static_cast<void>(ch1.tryRecv());
     } catch (std::runtime_error const&) {
@@ -1260,27 +1259,24 @@ auto channelExceptionSafety(uvco::Loop& loop)
         CHECK(second && second->value == 2);
     }
 
-    // 4. Same as (3), but moving the sender's value back also throws. The
-    // buffer must still shrink (size stays at capacity, not capacity+1);
-    // the sender stays queued, and its payload may be lost.
+    // 4. Result construction succeeds, admitting the sender throws. The receive
+    // still completes with the front value; the sender stays queued and keeps
+    // its payload (the move into the temporary throws before stealing).
     CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
     tx = sendThrowing(ch1, 2);
     uvco::detail::co2compat::TaskAccess::start(tx, txDone3.handle(), {});
     CHECK(not txDone3.finished);
-    threw = false;
-    ThrowOnCopyOrMove::throwOn(2, 3); // push_back ok; Result and restore throw
-    try {
-        static_cast<void>(ch1.tryRecv());
-    } catch (std::runtime_error const&) {
-        threw = true;
-    }
-    ThrowOnCopyOrMove::resetMoves();
-    CHECK(threw);
-    CHECK(not txDone3.finished);
-    CHECK(ch1.size() == 1U);
+    ThrowOnCopyOrMove::throwOn(2, 2);
     {
         auto first = ch1.tryRecv();
         CHECK(first && first->value == 1);
+    }
+    ThrowOnCopyOrMove::resetMoves();
+    CHECK(not txDone3.finished);
+    CHECK(ch1.size() == 0U);
+    {
+        auto second = ch1.tryRecv();
+        CHECK(second && second->value == 2);
     }
     CO2_AWAIT(co2::scheduleOn(loop));
     CHECK(txDone3.finished);
@@ -1288,16 +1284,83 @@ auto channelExceptionSafety(uvco::Loop& loop)
         auto sr = uvco::detail::co2compat::TaskAccess::takeResult(tx);
         CHECK(sr);
     }
-    {
-        auto second = ch1.tryRecv();
-        CHECK(second && second->value == -1);
+
+    // 5. A throw around the third move (Result already holds the front value,
+    // sender admission is in progress or done) must not lose the admitted
+    // send. After this call, value 2 is still available and the sender is not
+    // completed with a dropped payload. Before the fix, tryRecv threw and the
+    // next recv was EAGAIN (size 0) while the sender still ran to success.
+    CHECK(ch1.trySend(ThrowOnCopyOrMove{1}));
+    tx = sendThrowing(ch1, 2);
+    uvco::detail::co2compat::TaskAccess::start(tx, txDone4.handle(), {});
+    CHECK(not txDone4.finished);
+    threw = false;
+    ThrowOnCopyOrMove::throwOn(3, 3);
+    try {
+        auto first = ch1.tryRecv();
+        ThrowOnCopyOrMove::resetMoves();
+        CHECK(first && first->value == 1);
+    } catch (std::runtime_error const&) {
+        threw = true;
+        ThrowOnCopyOrMove::resetMoves();
+        CHECK(ch1.size() == 1U);
     }
+    {
+        auto leftover = ch1.tryRecv();
+        CHECK(leftover && leftover->value == 2);
+    }
+    CO2_AWAIT(co2::scheduleOn(loop));
+    CHECK(txDone4.finished);
+    {
+        auto sr = uvco::detail::co2compat::TaskAccess::takeResult(tx);
+        CHECK(sr);
+    }
+    static_cast<void>(threw);
 }
 CO2_END
 
 TEST_CASE("Channel: throwing transfer in sendNow/recvNow does not orphan queued waiters") {
     uvco::Loop loop;
     uvco::run(loop, channelExceptionSafety(loop));
+}
+
+// Move-constructible, not move-assignable: Channel must not require operator=.
+struct MoveOnlyNoAssign {
+    int value = 0;
+    MoveOnlyNoAssign() = default;
+    explicit MoveOnlyNoAssign(int v) noexcept : value{v} {}
+    MoveOnlyNoAssign(MoveOnlyNoAssign&& other) noexcept : value{other.value} { other.value = -1; }
+    MoveOnlyNoAssign(MoveOnlyNoAssign const&) = delete;
+    MoveOnlyNoAssign& operator=(MoveOnlyNoAssign&&) = delete;
+    MoveOnlyNoAssign& operator=(MoveOnlyNoAssign const&) = delete;
+};
+
+auto sendMoveOnly(uvco::Channel<MoveOnlyNoAssign>& ch, int value)
+    CO2_BEG(co2::Task<uvco::Result<void>>, (ch, value), uvco::Result<void> r;) {
+    CO2_AWAIT_SET(r, ch.send(MoveOnlyNoAssign{value}));
+    CO2_RETURN(r);
+}
+CO2_END
+
+auto recvMoveOnly(uvco::Channel<MoveOnlyNoAssign>& ch)
+    CO2_BEG(co2::Task<uvco::Result<int>>, (ch), uvco::Result<MoveOnlyNoAssign> v;) {
+    CO2_AWAIT_SET(v, ch.recv());
+    if (not v) CO2_RETURN(uvco::Result<int>{v.error()});
+    CO2_RETURN(uvco::Result<int>{v->value});
+}
+CO2_END
+
+TEST_CASE("Channel supports move-only values that are not move-assignable") {
+    uvco::Loop loop;
+    uvco::Channel<MoveOnlyNoAssign> ch{loop, 1};
+    CHECK(ch.trySend(MoveOnlyNoAssign{1}));
+    auto first = ch.tryRecv();
+    CHECK(first && first->value == 1);
+    auto sent = uvco::run(loop, sendMoveOnly(ch, 2));
+    CHECK(sent);
+    auto got = uvco::run(loop, recvMoveOnly(ch));
+    CHECK(got && *got == 2);
+    static_cast<void>(ch.close());
 }
 
 

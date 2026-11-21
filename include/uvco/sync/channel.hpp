@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <deque>
 #include <limits>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -36,6 +37,10 @@
 //   - 取消：已请求停止 → UV_ECANCELED（即使可以立即完成；值不被发送 / 不被取走）；
 //     挂起中 stop_token 被请求 → UV_ECANCELED 并离开队列。已被唤醒者结果不变。
 //   - trySend / tryRecv：不挂起；无法立即完成时 UV_EAGAIN（trySend 失败时不移动实参）。
+//   - 异常：recvNow 先把队首移动构造成 Result，成功后再出队并接纳发送者。
+//     返回 Result 时再抛不会丢掉已接纳的发送。T 只需可移动构造，不要求可赋值。
+//     接纳发送者失败时接收仍然成功，发送者留在队列中，必要时用析构+原地构造移回，
+//     若这次移回也抛，载荷可能丢失（基本保证）。
 //   - 带着等待者销毁 Channel 是契约违规。
 
 namespace uvco {
@@ -142,15 +147,15 @@ template <class T> class Channel {
             channel.receivers_.checkThread();
             co2::stop_token token = ::uvco::detail::co2compat::stopTokenOf(waiting);
             if (token.stop_requested()) {
-                node_.result = Errc::canceled;
+                resetResult(node_.result, Errc::canceled);
                 return false;
             }
             if (not channel.buffer_.empty() || not channel.senders_.empty()) {
-                node_.result = channel.recvNow();
+                resetResult(node_.result, channel.recvNow());
                 return false;
             }
             if (channel.closed_) {
-                node_.result = Errc::eof;
+                resetResult(node_.result, Errc::eof);
                 return false;
             }
             channel.receivers_.enqueue(node_, waiting, std::move(token));
@@ -173,6 +178,16 @@ template <class T> class Channel {
     UVCO_NODISCARD RecvAwaiter recv() noexcept { return RecvAwaiter{*this}; }
 
   private:
+    template <class... Args> static void resetResult(Result<T>& slot, Args&&... args) {
+        slot.~Result();
+        try {
+            ::new (static_cast<void*>(&slot)) Result<T>(std::forward<Args>(args)...);
+        } catch (...) {
+            ::new (static_cast<void*>(&slot)) Result<T>(Errc::no_memory);
+            throw;
+        }
+    }
+
     bool canSendNow() const noexcept {
         return not receivers_.empty() || buffer_.size() < capacity_;
     }
@@ -181,7 +196,7 @@ template <class T> class Channel {
     template <class U> void sendNow(U&& value) {
         if (not receivers_.empty()) {
             auto& receiver = static_cast<RecvNode&>(*receivers_.front());
-            receiver.result = Result<T>{T(std::forward<U>(value))};
+            resetResult(receiver.result, Result<T>{T(std::forward<U>(value))});
             receivers_.wakeFront(0);
             return;
         }
@@ -197,32 +212,26 @@ template <class T> class Channel {
             senders_.wakeFront(0);
             return result;
         }
-        // 先把队首发送者的值补进缓冲，再取出原来的队首。这样 Result 构造抛异常时
-        // 可以把发送者的值移回去，既不丢元素也不孤立等待者。
-        // 在 pop_front 之前检查 size() <= capacity_，等价于原先先弹出后再 size() < capacity_。
-        if (not senders_.empty() && buffer_.size() <= capacity_) {
-            auto& sender = static_cast<SendNode&>(*senders_.front());
-            buffer_.push_back(std::move(sender.value));
-            try {
-                Result<T> result{std::move(buffer_.front())};
-                buffer_.pop_front();
-                senders_.wakeFront(0);
-                return result;
-            } catch (...) {
-                // Always pop the overflow slot so size never stays at capacity+1,
-                // even if moving the value back to the sender also throws. In that
-                // double-throw case the sender stays queued and its payload may be
-                // lost (moved-from); the original front item is left in the buffer.
-                struct PopBack {
-                    std::deque<T>& buf;
-                    ~PopBack() noexcept { buf.pop_back(); }
-                } pop{buffer_};
-                sender.value = std::move(buffer_.back());
-                throw;
-            }
-        }
+        // 先把队首移动构造成 Result，成功后再出队。随后再接纳挂起的发送者。
+        // 这样返回 Result 时抛异常不会把已接纳的发送弹掉，也不要求 T 可赋值。
         Result<T> result{std::move(buffer_.front())};
         buffer_.pop_front();
+        if (not senders_.empty() && buffer_.size() < capacity_) {
+            auto& sender = static_cast<SendNode&>(*senders_.front());
+            try {
+                T admitted{std::move(sender.value)};
+                try {
+                    buffer_.push_back(std::move(admitted));
+                } catch (...) {
+                    sender.value.~T();
+                    ::new (static_cast<void*>(&sender.value)) T(std::move(admitted));
+                    throw;
+                }
+                senders_.wakeFront(0);
+            } catch (...) {
+                // 接收已经成功。接纳失败时发送者留在队列中，载荷可能丢失。
+            }
+        }
         return result;
     }
 

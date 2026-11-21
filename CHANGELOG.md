@@ -22,6 +22,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- Channel `recvNow` 先把队首移动构造成 `Result`，成功后再出队并接纳发送者；把结果交给调用方时再抛异常不会丢掉已接纳的发送。接纳发送者失败时，接收仍然成功，发送者留在队列中。回滚改用析构加原地移动构造，`Channel<T>` 与 `Result<T>` 的赋值都不再要求 `T` 可赋值。
 - Channel `sendNow` / `recvNow` 在值的构造或移动抛异常时不再把已出队的等待者孤立；若把发送者的值补进缓冲后、取出队首时抛异常，会把该值移回发送者，避免丢元素。
 - Channel `recvNow` 在把发送者的值移回等待者时若再次抛异常，仍会 `pop_back()` 以保持 `size() <= capacity`；发送者留在队列中，其载荷可能丢失。
 - `WaitQueue::enqueue` 在把节点链入侵入式链表之前分配 `CancelHook`，避免分配失败时留下悬空节点或在退栈时触发契约检查。

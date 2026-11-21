@@ -16,6 +16,7 @@
 //     （与 co2 一致：误用不是可恢复错误，不抛异常）。
 //   - error()：前置条件是持有错误。errorCode() 在成功时返回空 error_code。
 //   - message()：uv_strerror(error())，成功时为 ""。
+//   - 赋值通过析构 + 移动/复制构造完成，不要求 T 可赋值。
 //
 // Result<void> 只携带“成功或 Errc”。
 
@@ -84,8 +85,7 @@ template <class T> class UVCO_NODISCARD Result {
     }
 
     Result& operator=(Result&& other) noexcept(
-        std::is_nothrow_move_constructible<T>::value &&
-        std::is_nothrow_move_assignable<T>::value) {
+        std::is_nothrow_move_constructible<T>::value) {
         if (this != &other) assign(std::move(other));
         return *this;
     }
@@ -138,8 +138,17 @@ template <class T> class UVCO_NODISCARD Result {
     }
 
     template <class Other> void assign(Other&& other) {
+        // Never require T to be assignable: always destroy and move-construct.
         if (hasValue_ && other.hasValue_) {
-            value_ = std::forward<Other>(other).value_;
+            T tmp(std::forward<Other>(other).value_);
+            value_.~T();
+            try {
+                ::new (static_cast<void*>(&value_)) T(std::move(tmp));
+            } catch (...) {
+                hasValue_ = false;
+                errc_ = Errc::no_memory;
+                throw;
+            }
             return;
         }
         destroy();
