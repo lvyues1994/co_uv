@@ -52,7 +52,7 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 ### Listener 与 BufferedReader
 
 - `TcpListener` / `PipeListener`：只暴露 bind/listen/accept/close 与本地地址，accept 仍返回 Tcp/Pipe。
-- `BufferedReader<Stream>(stream)`：`readExactly(n)` / `readLine(maxLength)` / `readToEnd(maxBytes)` → `Result<string>`。readLine 不含 LF、保留 CR；EOF 先交付末尾未换行行，再返回 `eof`。跨多次填充时从上次扫描处继续，不从行首重扫。`lineScanBytes()` 是累计扫描字节的诊断计数。cap/EOF/取消保留未消费缓冲，可用更大 cap 重试。reader 与 stream 必须活过操作；不得并发，也不得绕过 reader 直接读底层流。
+- `BufferedReader<Stream>(stream)`：`readExactly(n)` / `readLine(maxLength)` / `readToEnd(maxBytes)` → `Result<string>`。readLine 不含 LF、保留 CR；EOF 先交付末尾未换行行，再返回 `eof`。跨多次填充时从上次扫描处继续，不从行首重扫。`lineScanBytes()` 累计实际检查过的字节：命中换行时计到分隔符（含），未命中时计到当前缓冲区末尾。cap/EOF/取消保留未消费缓冲，可用更大 cap 重试。`readLine` / `readExactly` / `readToEnd` 在入口遵守先停止规则：token 已请求时立即返回 `canceled`，不消费缓冲。reader 与 stream 必须活过操作；不得并发，也不得绕过 reader 直接读底层流。
 
 ## 语义
 

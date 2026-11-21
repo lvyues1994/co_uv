@@ -30,6 +30,7 @@
 - MIT LICENSE；Result create 工厂与统一格式规则。
 
 ### Fixed
+- `BufferedReader::lineScanBytes()` 命中换行时只计入到分隔符（含）为止；`readLine` / `readExactly` / `readToEnd` 在入口遇到已停止的 token 立即返回 `canceled`，不消费缓冲。
 - `KcpSession::sendMessage` 先按已终止、预取消、槽被占检查，再以 `EMSGSIZE` 拒绝超长消息，超长载荷仍不进入会话。
 - `Result<T>` 的拷贝赋值通过复制构造重建值，不再要求 `T` 可移动构造；也不再要求 `T` 可赋值。
 - Channel 接纳挂起的发送者时只把值 `push_back` 进 `std::deque`，不再析构后原地重建；插入失败时发送者节点始终持有活的 `T`。立即发送要求发送队列为空，避免新发送者插队。会合路径把值写入接收结果后再唤醒发送者；若最后把 `Result` 交给调用方时再抛异常，仅对可无抛移动构造的 `T` 保证交付与确认同时成立。

@@ -22,8 +22,10 @@ template<class Stream> class BufferedReader {
     BufferedReader& operator=(BufferedReader const&)=delete;
     ~BufferedReader(){UVCO_CONTRACT_CHECK(!busy_);}
     auto readExactly(std::size_t size)
-        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(size),Lease lease;Result<void> r;) {
+        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(size),Lease lease;Result<void> r;co2::stop_token token;) {
         lease.acquire(*self);
+        CO2_AWAIT_SET(token,co2::getStopToken());
+        if(token.stop_requested())CO2_RETURN(lease.finish(Errc::canceled));
         while(self->available()<size && !self->eof_){CO2_AWAIT_SET(r,self->fill());if(!r)CO2_RETURN(lease.finish(r.error()));}
         if(self->available()<size)CO2_RETURN(lease.finish(Errc::eof));
         CO2_RETURN(lease.finish(self->take(size,0)));
@@ -31,16 +33,19 @@ template<class Stream> class BufferedReader {
     // Delimiter excluded, CR is preserved; EOF returns the final unterminated
     // line, then eof. maxLength counts bytes excluding '\n'.
     auto readLine(std::size_t maxLength)
-        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(maxLength),Lease lease;Result<void> r;std::size_t end=0;std::size_t search=0;std::size_t shift=0;) {
+        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(maxLength),Lease lease;Result<void> r;std::size_t end=0;std::size_t search=0;std::size_t shift=0;co2::stop_token token;) {
         lease.acquire(*self);
+        CO2_AWAIT_SET(token,co2::getStopToken());
+        if(token.stop_requested())CO2_RETURN(lease.finish(Errc::canceled));
         search=self->offset_;
         for(;;){
-            self->lineScanBytes_+=self->data_.size()-search;
             end=self->data_.find('\n',search);
             if(end!=std::string::npos){
+                self->lineScanBytes_+=end-search+1;
                 if(end-self->offset_>maxLength)CO2_RETURN(lease.finish(static_cast<Errc>(UV_ENOBUFS)));
                 CO2_RETURN(lease.finish(self->take(end-self->offset_,1)));
             }
+            self->lineScanBytes_+=self->data_.size()-search;
             if(self->available()>maxLength)CO2_RETURN(lease.finish(static_cast<Errc>(UV_ENOBUFS)));
             if(self->eof_){if(self->available()==0)CO2_RETURN(lease.finish(Errc::eof));CO2_RETURN(lease.finish(self->take(self->available(),0)));}
             // fill() 会先丢掉 [0, offset_)，搜索起点随之前移，避免从行首重扫。
@@ -51,8 +56,10 @@ template<class Stream> class BufferedReader {
         }
     } CO2_END
     auto readToEnd(std::size_t maxBytes)
-        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(maxBytes),Lease lease;Result<void> r;) {
+        CO2_BEG_MEMBER(co2::Task<Result<std::string>>,(maxBytes),Lease lease;Result<void> r;co2::stop_token token;) {
         lease.acquire(*self);
+        CO2_AWAIT_SET(token,co2::getStopToken());
+        if(token.stop_requested())CO2_RETURN(lease.finish(Errc::canceled));
         for(;;){
             if(self->available()>maxBytes)CO2_RETURN(lease.finish(static_cast<Errc>(UV_ENOBUFS)));
             if(self->eof_)CO2_RETURN(lease.finish(self->take(self->available(),0)));
@@ -60,7 +67,7 @@ template<class Stream> class BufferedReader {
         }
     } CO2_END
     std::size_t bufferedBytes() const noexcept{return available();}
-    // 累计交给 data_.find 的字节数（每次从搜索起点到缓冲区末尾）。
+    // 累计实际检查过的字节：命中分隔符时计到分隔符（含），未命中时计到缓冲区末尾。
     std::size_t lineScanBytes() const noexcept{return lineScanBytes_;}
   private:
     std::size_t available() const noexcept{return data_.size()-offset_-pendingTail_;}
