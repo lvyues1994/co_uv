@@ -123,6 +123,7 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
 
     // delay：开启时，连接空闲多久后开始发送 keepalive 探测（向下取整到秒，至少 1 秒）。
     // 超过 unsigned 可表示范围时返回 invalid_argument，避免截断成一个较小的成功值。
+    // 仍能用 unsigned 表示的更大值由库接受；是否合法由平台决定，不另做跨平台封顶。
     Result<void> setKeepAlive(bool const enable,
                               std::chrono::seconds const delay = std::chrono::seconds{60}) noexcept {
         auto const count = delay.count();
