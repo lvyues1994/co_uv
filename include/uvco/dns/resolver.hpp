@@ -354,6 +354,7 @@ inline co2compat::FrameHeader *DnsFlight::Completion::step(co2compat::FrameHeade
 }
 class ResolveAwaiter {
   public:
+    ResolveAwaiter() noexcept : block_{nullptr}, node_{} { node_.result = Errc::bad_descriptor; }
     ResolveAwaiter(ResolverBlock &b, std::string host, std::string service, addrinfo const &hints)
         : block_{&b},
           key_{std::move(host),   std::move(service), hints.ai_family, hints.ai_socktype,
@@ -369,9 +370,13 @@ class ResolveAwaiter {
     template <class P> bool await_suspend(co2::coroutine_handle<P> h) {
         UVCO_CONTRACT_CHECK(!started_);
         started_ = true;
+        if (!block_)
+            return false;
         return block_->subscribe(node_, key_, h, co2compat::stopTokenOf(h));
     }
     Result<AddressList> await_resume() {
+        if (!block_)
+            return Errc::bad_descriptor;
         return block_->resume(node_);
     }
 
@@ -410,27 +415,46 @@ class DnsResolver {
             return static_cast<Errc>(e.code().value());
         }
     }
+    DnsResolver() noexcept = default;
     DnsResolver(DnsResolver const &) = delete;
     DnsResolver &operator=(DnsResolver const &) = delete;
     DnsResolver(DnsResolver &&other) noexcept : block_{std::exchange(other.block_, nullptr)} {}
+    DnsResolver &operator=(DnsResolver &&other) noexcept {
+        if (this != &other) {
+            // Same as the destructor: beginClose aborts in-flight subscribers
+            // and drains producers before the control block is released.
+            if (block_)
+                static_cast<void>(block_->release({}));
+            block_ = std::exchange(other.block_, nullptr);
+        }
+        return *this;
+    }
     ~DnsResolver() {
         if (block_)
             static_cast<void>(block_->release({}));
     }
+    bool isOpen() const noexcept { return block_ != nullptr; }
+    explicit operator bool() const noexcept { return isOpen(); }
     Loop &loop() const noexcept {
         UVCO_CONTRACT_CHECK(block_);
         return block_->loop();
     }
     UVCO_NODISCARD detail::ResolveAwaiter resolve(std::string host, std::string service = {},
                                                   addrinfo const &hints = {}) {
+        if (!block_)
+            return {};
         static_cast<void>(loop());
         return detail::ResolveAwaiter{*block_, std::move(host), std::move(service), hints};
     }
     void invalidate() noexcept {
+        if (!block_)
+            return;
         static_cast<void>(loop());
         block_->invalidate();
     }
     std::size_t cacheSize() const noexcept {
+        if (!block_)
+            return 0;
         static_cast<void>(loop());
         return block_->cacheSize();
     }

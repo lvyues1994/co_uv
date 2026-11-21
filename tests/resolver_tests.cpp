@@ -124,4 +124,43 @@ TEST_CASE("delayed ResolveAwaiter refreshes epoch after invalidate") {
  CHECK(res);
  CHECK(resolver.cacheSize() == 1);
 }
+TEST_CASE("DnsResolver default construct, isOpen, and move-assign") {
+ uvco::Loop loop;
+ uvco::DnsResolver empty;
+ CHECK(not empty.isOpen());
+ CHECK(not static_cast<bool>(empty));
+ CHECK(empty.cacheSize() == 0);
+ empty.invalidate();
+ addrinfo hints{};
+ hints.ai_family = AF_INET;
+ hints.ai_flags = AI_NUMERICHOST;
+ hints.ai_socktype = SOCK_STREAM;
+ CHECK(uvco::run(loop, awaitResolve(empty.resolve("127.0.0.1", "80", hints))).error()==uvco::Errc::bad_descriptor);
+ uvco::DnsResolver resolver{loop};
+ CHECK(resolver.isOpen());
+ CHECK(static_cast<bool>(resolver));
+ empty = std::move(resolver);
+ CHECK(empty.isOpen());
+ CHECK(not resolver.isOpen());
+ CHECK(uvco::run(loop, awaitResolve(resolver.resolve("127.0.0.1", "80", hints))).error()==uvco::Errc::bad_descriptor);
+ auto res = uvco::run(loop, awaitResolve(empty.resolve("127.0.0.1", "80", hints)));
+ CHECK(res);
+ static_cast<void>(empty.close());
+ CHECK(not empty.isOpen());
+}
+TEST_CASE("DnsResolver move-assign aborts a pending resolve") {
+ uvco::Loop loop;
+ auto counts = std::make_shared<Counts>();
+ uvco::DnsResolver resolver{loop, {}, provider(counts)};
+ auto task = lookup(resolver);
+ uvco::detail::RunCompletion done{loop};
+ uvco::detail::co2compat::TaskAccess::start(task, done.handle(), {});
+ CHECK(not done.finished);
+ resolver = uvco::DnsResolver{};
+ CHECK(not resolver.isOpen());
+ loop.runUntilIdle();
+ CHECK(done.finished);
+ CHECK(uvco::detail::co2compat::TaskAccess::takeResult(task).error()==uvco::Errc::aborted);
+ CHECK(counts->finished==1);
+}
 UVCO_TEST_MAIN

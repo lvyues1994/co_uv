@@ -5,6 +5,7 @@
 尚未发布。公开 API 在 0.1.0 发布前仍可能调整。
 
 ### Added
+- `DnsResolver()` 空句柄、移动赋值、`isOpen()` / `explicit operator bool()`。空对象上 `resolve()` 返回 `bad_descriptor`，`invalidate()` 为空操作，`cacheSize()` 为 0。移动赋值会释放目标原先的 resolver，并中止其中尚未完成的查询（与析构相同）。
 - `Pipe::create(loop)`：与 `Tcp::create` 一样，把 `uv_pipe_init` 失败和分配失败以 `Result` 返回，而不是在构造函数里走契约检查。
 - `uvco::join(JoinHandle&)`：解开 co2 `JoinHandle::join()` 返回的 `optional`；空值（已停止）与 `run()` 一样映射为 `Errc::canceled`。
 - 架构、模块设计、时序图与使用手册（见 [docs/README.md](docs/README.md)），以及可编译的 `examples/`（`UVCO_BUILD_EXAMPLES` 默认随测试打开，并注册为 ctest）。
