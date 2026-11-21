@@ -16,8 +16,8 @@
 | `send(to, buf)` / `send(buf)` | `Result<void>`。发起后**不可取消**。 |
 | `recv(buf)` | `Result<Datagram>`。`Datagram::{size, sender, truncated}`。缓冲区偏小则丢弃多余字节并置 `truncated`。 |
 | `setBroadcast` / `setTtl` | 套接字选项。 |
-| `setMembership` / `setSourceMembership` | 组播加入/离开。group / interface / source 含内嵌空字符时返回 `invalid_argument`。 |
-| `setMulticastLoop` / `setMulticastTtl` / `setMulticastInterface` | 组播选项，错误透传 libuv。interface 含内嵌空字符时返回 `invalid_argument`。 |
+| `setMembership` / `setSourceMembership` | 组播加入/离开。group / interfaceAddress / source 含内嵌空字符时返回 `invalid_argument`。 |
+| `setMulticastLoop` / `setMulticastTtl` / `setMulticastInterface` | 组播选项，错误透传 libuv。interfaceAddress 含内嵌空字符时返回 `invalid_argument`。 |
 | `sendQueueSize()` / `sendQueueCount()` | 发送队列统计。 |
 | `localAddress()` / `peerAddress()` | `Result<SocketAddress>`。 |
 

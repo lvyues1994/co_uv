@@ -18,8 +18,8 @@ namespace detail {
 struct SignalMerge {
     bool operator()(SignalEvent& tail, SignalEvent const& incoming) const noexcept {
         if (tail.signum != incoming.signum) return false;
-        auto const max = (std::numeric_limits<std::uint64_t>::max)();
-        if (incoming.count > max - tail.count) { tail.count = max; tail.saturated = true; }
+        auto const limit = (std::numeric_limits<std::uint64_t>::max)();
+        if (incoming.count > limit - tail.count) { tail.count = limit; tail.saturated = true; }
         else tail.count += incoming.count;
         tail.saturated = tail.saturated || incoming.saturated;
         return true;

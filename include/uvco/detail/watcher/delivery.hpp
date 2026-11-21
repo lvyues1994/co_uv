@@ -35,8 +35,8 @@ template<class T, std::size_t Capacity = 32, class Merge = NoMerge<T>, bool Merg
     void offer(DeliveryRecord<T> record) noexcept { push(std::move(record)); }
     DeliveryRecord<T> take() noexcept { return pop(); }
     DeliveryStats stats() const noexcept {
-        auto const max = (std::numeric_limits<std::uint64_t>::max)();
-        return DeliveryStats{size_, overflow_, 0, coalesced_, overflow_ == max || coalesced_ == max};
+        auto const limit = (std::numeric_limits<std::uint64_t>::max)();
+        return DeliveryStats{size_, overflow_, 0, coalesced_, overflow_ == limit || coalesced_ == limit};
     }
     DeliveryRecord<T> const& front() const noexcept {
         UVCO_CONTRACT_CHECK(size_ != 0); return entries_[head_];

@@ -420,22 +420,22 @@ class Udp : public detail::Handle<detail::UdpBlock> {
         return detail::UdpRecvAwaiter{block(), buf};
     }
 
-    Result<void> setMembership(std::string const& group,std::string const& interface,uv_membership membership) noexcept {
-        if (group.find('\0')!=std::string::npos || interface.find('\0')!=std::string::npos)
+    Result<void> setMembership(std::string const& group,std::string const& interfaceAddress,uv_membership membership) noexcept {
+        if (group.find('\0')!=std::string::npos || interfaceAddress.find('\0')!=std::string::npos)
             return Errc::invalid_argument;
-        return fromStatus(uv_udp_set_membership(raw(),group.c_str(),interface.empty()?nullptr:interface.c_str(),membership));
+        return fromStatus(uv_udp_set_membership(raw(),group.c_str(),interfaceAddress.empty()?nullptr:interfaceAddress.c_str(),membership));
     }
-    Result<void> setSourceMembership(std::string const& group,std::string const& interface,std::string const& source,uv_membership membership) noexcept {
-        if (group.find('\0')!=std::string::npos || interface.find('\0')!=std::string::npos ||
+    Result<void> setSourceMembership(std::string const& group,std::string const& interfaceAddress,std::string const& source,uv_membership membership) noexcept {
+        if (group.find('\0')!=std::string::npos || interfaceAddress.find('\0')!=std::string::npos ||
             source.find('\0')!=std::string::npos)
             return Errc::invalid_argument;
-        return fromStatus(uv_udp_set_source_membership(raw(),group.c_str(),interface.empty()?nullptr:interface.c_str(),source.c_str(),membership));
+        return fromStatus(uv_udp_set_source_membership(raw(),group.c_str(),interfaceAddress.empty()?nullptr:interfaceAddress.c_str(),source.c_str(),membership));
     }
     Result<void> setMulticastLoop(bool enable) noexcept {return fromStatus(uv_udp_set_multicast_loop(raw(),enable?1:0));}
     Result<void> setMulticastTtl(int ttl) noexcept {return fromStatus(uv_udp_set_multicast_ttl(raw(),ttl));}
-    Result<void> setMulticastInterface(std::string const& interface) noexcept {
-        if (interface.find('\0')!=std::string::npos) return Errc::invalid_argument;
-        return fromStatus(uv_udp_set_multicast_interface(raw(),interface.empty()?nullptr:interface.c_str()));
+    Result<void> setMulticastInterface(std::string const& interfaceAddress) noexcept {
+        if (interfaceAddress.find('\0')!=std::string::npos) return Errc::invalid_argument;
+        return fromStatus(uv_udp_set_multicast_interface(raw(),interfaceAddress.empty()?nullptr:interfaceAddress.c_str()));
     }
     std::size_t sendQueueSize() const noexcept {return uv_udp_get_send_queue_size(raw());}
     std::size_t sendQueueCount() const noexcept {return uv_udp_get_send_queue_count(raw());}

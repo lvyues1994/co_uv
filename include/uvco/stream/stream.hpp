@@ -390,9 +390,9 @@ class WriteAwaiter {
         ConstBuffer const* const in = single_ ? &one_ : many_.data();
         std::size_t const count = single_ ? 1 : many_.size();
 
-        uv_buf_t small[inlineBufs];
+        uv_buf_t stackBufs[inlineBufs];
         std::vector<uv_buf_t> big;
-        uv_buf_t* bufs = small;
+        uv_buf_t* bufs = stackBufs;
         if (count > inlineBufs) {
             big.resize(count);
             bufs = big.data();
