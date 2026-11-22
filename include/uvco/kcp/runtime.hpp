@@ -89,7 +89,7 @@ class KcpEndpointBlock final : public HandleBlock {
         explicit Candidate(std::size_t mtu) : data(mtu) {}
     };
     struct Completion {
-        co2compat::FrameHeader header{&co2compat::noopDestroy, &step, false, false};
+        co2compat::FrameHeader header = co2compat::makeContinuationHeader(&step);
         KcpEndpointBlock *owner = nullptr;
         bool rx = false, deferred = false;
         static co2compat::FrameHeader *step(co2compat::FrameHeader *h) {

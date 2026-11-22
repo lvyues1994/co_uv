@@ -129,8 +129,7 @@ class UdpBlock final : public HandleBlock {
     // 推迟的“没有等待者就停止接收”：一个手写、不占堆的协程帧，经 loop.schedule 在下一轮执行
     // （与 run() 的完成帧同一手法）。排队期间以 holdBegin() 保证控制块活着（不妨碍句柄析构）。
     struct StopFrame {
-        ::uvco::detail::co2compat::FrameHeader header{&::uvco::detail::co2compat::noopDestroy, &UdpBlock::onStopStep, false,
-                                        false};
+        co2compat::FrameHeader header = co2compat::makeContinuationHeader(&UdpBlock::onStopStep);
         UdpBlock* owner = nullptr;
     };
     static_assert(std::is_standard_layout<StopFrame>::value,

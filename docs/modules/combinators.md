@@ -17,6 +17,8 @@
 | `timeout(loop, duration, op)` | `whenAny(op, sleep(loop, duration))` 再映射：op 先成功则取其值；睡眠先到则 `timed_out`。 |
 | `runUntil(op, stops…)` | `whenAny(stops…, op)`：任一 stop **成功**则取消 op，结果为 `canceled`。stop 的成功值丢弃；stop 的非取消错误照常传出。 |
 
+组合器按值保存分支结果。若 `await_resume()` 返回内置数组的引用，调用会在编译期被拒绝；需要传递定长数组时请返回 `std::array<T, N>`。
+
 `co2::whenAll` 完全不变，仍把 `Result<T>` 当作普通值，不会把业务错误当成失败。
 
 ## 语义

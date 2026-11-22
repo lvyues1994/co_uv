@@ -6,7 +6,7 @@
 #include "uvco/core/co2_compat.hpp"
 namespace {std::atomic<bool> fail{false};
 struct Frame {
- uvco::detail::co2compat::FrameHeader header{&uvco::detail::co2compat::noopDestroy,&step,false,false};int calls=0;
+ uvco::detail::co2compat::FrameHeader header = uvco::detail::co2compat::makeContinuationHeader(&step);int calls=0;
  static uvco::detail::co2compat::FrameHeader* step(uvco::detail::co2compat::FrameHeader* p){++reinterpret_cast<Frame*>(p)->calls;return nullptr;}
  co2::coroutine_handle<> handle(){return co2::coroutine_handle<>::from_address(&header);}
 };}

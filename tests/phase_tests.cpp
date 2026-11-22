@@ -17,7 +17,7 @@ auto next(uvco::Check& check)
     CO2_AWAIT_SET(r,check.next()); CO2_RETURN(r);
 } CO2_END
 struct Frame {
-    uvco::detail::co2compat::FrameHeader header{&uvco::detail::co2compat::noopDestroy,&step,false,false};
+    uvco::detail::co2compat::FrameHeader header = uvco::detail::co2compat::makeContinuationHeader(&step);
     int count=0;
     static uvco::detail::co2compat::FrameHeader* step(uvco::detail::co2compat::FrameHeader* h) {
         ++reinterpret_cast<Frame*>(h)->count; return nullptr;

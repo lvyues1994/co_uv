@@ -44,7 +44,7 @@ struct RunCompletion {
     bool finished;
 
     explicit RunCompletion(Loop& loop_) noexcept
-        : header{&::uvco::detail::co2compat::noopDestroy, &step, false, false}, loop{&loop_},
+        : header{co2compat::makeContinuationHeader(&step)}, loop{&loop_},
           finished{false} {}
 
     co2::coroutine_handle<> handle() noexcept {
@@ -85,8 +85,10 @@ inline void drain(Loop& loop) { loop.runUntilIdle(); }
 // Join a spawned Task, mapping co2's empty optional (stopped) the same way as run().
 template <class T> T join(co2::JoinHandle<T>& handle) {
     auto out = handle.join();
-    if (not out) return detail::stoppedToUvco<T>();
-    return std::move(*out);
+    // C++14 also checks the return construction on the stopped path.
+    using Source = typename std::conditional<std::is_move_constructible<T>::value, T&&, T const&>::type;
+    if (not out) return static_cast<Source>(detail::stoppedToUvco<T>());
+    return static_cast<Source>(*out);
 }
 
 inline void join(co2::JoinHandle<void>& handle) {

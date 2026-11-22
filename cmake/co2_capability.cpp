@@ -57,4 +57,7 @@ static_assert(std::is_same<Co2JoinResult, co2::optional<int>>::value,
 static_assert(co2::detail::HasAwaitCompletion<co2::ScheduleOn>::type::value,
               "uvco requires co2 where scheduleOn is a cancel point (await_completion); need cb51fc2 or later");
 
-int main() { FrameHeader h{&noopDestroy,nullptr,false,false}; (void)h; return 0; }
+int main() {
+    FrameHeader header = makeContinuationHeader([](FrameHeader*) -> FrameHeader* { return nullptr; });
+    co2::coroutine_handle<>::from_address(&header).resume();
+}

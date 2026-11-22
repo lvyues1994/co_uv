@@ -1,4 +1,5 @@
 #include <co2/co2.hpp>
+#include <array>
 #include <tuple>
 #include <atomic>
 #include <thread>
@@ -8,6 +9,19 @@
 #include "test.hpp"
 #include "uvco/uvco.hpp"
 namespace {
+template <class T> struct ReadyValue {
+    bool await_ready() const noexcept;
+    void await_suspend(co2::coroutine_handle<>) const noexcept;
+    T await_resume() const;
+};
+template <class T> auto acceptsBranch(int)
+    -> decltype(uvco::whenAllResults(ReadyValue<T>{}), std::true_type{});
+template <class T> std::false_type acceptsBranch(...);
+
+static_assert(!decltype(acceptsBranch<int const (&)[2]>(0))::value, "array references cannot be owned");
+static_assert(decltype(acceptsBranch<std::array<int, 2>>(0))::value, "std::array is an owned result");
+static_assert(decltype(acceptsBranch<int const&>(0))::value, "ordinary references are copied");
+
 auto branch(uvco::Loop& loop,int n,int yields,bool& ended,bool& stopped,bool throws=false)
  CO2_BEG(co2::Task<uvco::Result<int>>, (loop,n,yields,ended,stopped,throws),int i=0;co2::stop_token token;) {
  CO2_AWAIT_SET(token,co2::getStopToken());

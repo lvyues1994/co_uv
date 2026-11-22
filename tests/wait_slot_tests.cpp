@@ -3,7 +3,7 @@
 #include "uvco/core/wait_slot.hpp"
 namespace {
 struct Frame {
- uvco::detail::co2compat::FrameHeader header{&uvco::detail::co2compat::noopDestroy,&step,false,false};int count=0;
+ uvco::detail::co2compat::FrameHeader header = uvco::detail::co2compat::makeContinuationHeader(&step);int count=0;
  static uvco::detail::co2compat::FrameHeader* step(uvco::detail::co2compat::FrameHeader* h){++reinterpret_cast<Frame*>(h)->count;return nullptr;}
  co2::coroutine_handle<> handle(){return co2::coroutine_handle<>::from_address(&header);}
 };

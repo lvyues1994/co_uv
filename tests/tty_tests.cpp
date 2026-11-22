@@ -30,7 +30,7 @@ struct Pty {
     ~Pty(){if(slave>=0)static_cast<void>(::close(slave));if(master>=0)static_cast<void>(::close(master));}
 };
 struct Frame {
-    uvco::detail::co2compat::FrameHeader header{&uvco::detail::co2compat::noopDestroy,&step,false,false}; int count=0;
+    uvco::detail::co2compat::FrameHeader header = uvco::detail::co2compat::makeContinuationHeader(&step); int count=0;
     static uvco::detail::co2compat::FrameHeader* step(uvco::detail::co2compat::FrameHeader* h) {
         ++reinterpret_cast<Frame*>(h)->count; return nullptr;
     }

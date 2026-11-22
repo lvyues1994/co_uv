@@ -208,9 +208,15 @@ template <class T> struct IsResult<Result<T>> : std::true_type {};
 template <class V> struct SuccessOf { using type = V; };
 template <class T> struct SuccessOf<Result<T>> { using type = T; };
 
+// A branch owns its result after the awaiter is destroyed. Array references
+// cannot be stored by value and must not decay to a pointer into that awaiter.
+template <class T>
+using OwnedAwaitValue = typename std::enable_if<
+    !std::is_array<typename std::remove_reference<T>::type>::value, typename std::decay<T>::type>::type;
+
 template <class Awaitable>
-using AwaitValueOf = typename std::decay<decltype(
-    std::declval<::uvco::detail::co2compat::AwaiterOf<Awaitable>&>().await_resume())>::type;
+using AwaitValueOf = OwnedAwaitValue<decltype(
+    std::declval<::uvco::detail::co2compat::AwaiterOf<Awaitable>&>().await_resume())>;
 
 template <class V, class Awaitable>
 auto awaitableTask(Awaitable awaitable)
@@ -409,8 +415,7 @@ template <class Op> struct RaceChild {
     }
 
     void arm(Op* const op_, std::size_t const index_) noexcept {
-        header = ::uvco::detail::co2compat::FrameHeader{&::uvco::detail::co2compat::noopDestroy, &RaceChild::complete, false,
-                                          false};
+        header = co2compat::makeContinuationHeader(&RaceChild::complete);
         op = op_;
         index = index_;
     }

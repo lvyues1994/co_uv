@@ -28,7 +28,7 @@ class Watch : public uvco::detail::Handle<Block> {
     wd::NextAwaiter<Block> next() { return wd::NextAwaiter<Block>{block()}; }
 };
 struct Frame {
-    uvco::detail::co2compat::FrameHeader header{&uvco::detail::co2compat::noopDestroy,&step,false,false};
+    uvco::detail::co2compat::FrameHeader header = uvco::detail::co2compat::makeContinuationHeader(&step);
     int count=0;
     static uvco::detail::co2compat::FrameHeader* step(uvco::detail::co2compat::FrameHeader* h) {
         ++reinterpret_cast<Frame*>(h)->count; return nullptr;

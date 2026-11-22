@@ -15,7 +15,7 @@ struct Signal : uvco::Signal {
     uvco::detail::SignalBlock& impl() { return block(); }
 };
 struct Frame {
-    uvco::detail::co2compat::FrameHeader header{&uvco::detail::co2compat::noopDestroy,&step,false,false};
+    uvco::detail::co2compat::FrameHeader header = uvco::detail::co2compat::makeContinuationHeader(&step);
     int count=0;
     static uvco::detail::co2compat::FrameHeader* step(uvco::detail::co2compat::FrameHeader* h) {
         ++reinterpret_cast<Frame*>(h)->count; return nullptr;

@@ -17,8 +17,15 @@ using co2::detail::LateInit;
 using co2::detail::ResultStorage;
 using co2::detail::TaskAccess;
 using co2::detail::TaskState;
-using co2::detail::noopDestroy;
 using co2::detail::stopTokenOf;
+
+// Zero is the suspended state in both co2 frame layouts (two bools or FrameState).
+constexpr FrameHeader makeContinuationHeader(decltype(FrameHeader::step) step) noexcept {
+    FrameHeader header{};
+    header.destroy = &co2::detail::noopDestroy;
+    header.step = step;
+    return header;
+}
 
 template <class T>
 bool isStopped(co2::Task<T> const& task) noexcept {

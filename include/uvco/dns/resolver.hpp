@@ -60,7 +60,7 @@ struct DnsSubscriber {
 };
 struct DnsFlight {
     struct Completion {
-        co2compat::FrameHeader header{&co2compat::noopDestroy, &step, false, false};
+        co2compat::FrameHeader header = co2compat::makeContinuationHeader(&step);
         DnsFlight *flight = nullptr;
         bool queued = false;
         static co2compat::FrameHeader *step(co2compat::FrameHeader *h);
