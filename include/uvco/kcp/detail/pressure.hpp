@@ -1,4 +1,7 @@
 #pragma once
+#ifndef UVCO_HAS_KCP
+#error "KCP is optional: enable UVCO_ENABLE_KCP and link uvco::kcp"
+#endif
 #include <cstdint>
 namespace uvco {
 namespace detail {

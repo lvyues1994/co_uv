@@ -7,10 +7,14 @@ namespace detail {
 inline int closeDirSync(uv_dir_t* dir) noexcept {
     uv_fs_t req{};int status=uv_fs_closedir(nullptr,&req,dir,nullptr);uv_fs_req_cleanup(&req);return status;
 }
-struct DirState {
+struct OpenDirSpec;
+struct DirState final : uvco::detail::LoopResident {
     Loop* loop;uv_dir_t* dir;bool busy=false;std::array<uv_dirent_t,64> entries{};
-    DirState(Loop& l,uv_dir_t* d):loop{&l},dir{d}{}
-    ~DirState(){if(dir)static_cast<void>(closeDirSync(dir));}
+    DirState(Loop& l,uv_dir_t* d):loop{&l},dir{d}{UVCO_CONTRACT_CHECK(l.isLoopThread());linkTo(l);}
+    ~DirState() override {if(loop)unlinkFrom(*loop);if(dir)static_cast<void>(closeDirSync(dir));}
+  private:
+    void loopClosing() noexcept override {}
+    void loopGone() noexcept override {loop=nullptr;}
 };
 struct ReadDirSpec {
     using value_type=std::vector<DirEntry>;
@@ -35,23 +39,27 @@ using ReadDirOp=FsOp<detail::ReadDirSpec>;
 class Dir {
   public:
     Dir()=default;
-    Dir(Loop& loop,uv_dir_t* native):state_{std::make_shared<detail::DirState>(loop,native)}{}
     Dir(Dir&&)=default;Dir& operator=(Dir&&)=default;
     Dir(Dir const&)=delete;Dir& operator=(Dir const&)=delete;
     bool isOpen() const noexcept{return state_ && state_->dir;}
+    explicit operator bool() const noexcept{return isOpen();}
     // Last owner closes synchronously. Unstarted/read-in-flight operations hold
     // a state lease. Explicit close requires no read in flight and invalidates
     // even previously constructed operations (which then report EBADF).
     Result<void> close() noexcept {
         if(!isOpen())return {};
+        if(state_->loop)UVCO_CONTRACT_CHECK(state_->loop->isLoopThread());
         UVCO_CONTRACT_CHECK(!state_->busy);
         return fromStatus(detail::closeDirSync(std::exchange(state_->dir,nullptr)));
     }
     ReadDirOp readDir(std::size_t batch=64) {
-        UVCO_CONTRACT_CHECK(state_!=nullptr);
+        UVCO_CONTRACT_CHECK(state_!=nullptr && state_->loop!=nullptr);
+        UVCO_CONTRACT_CHECK(state_->loop->isLoopThread());
         return ReadDirOp{*state_->loop,state_,batch};
     }
   private:
+    friend struct detail::OpenDirSpec;
+    Dir(Loop& loop,uv_dir_t* native):state_{std::make_shared<detail::DirState>(loop,native)}{}
     std::shared_ptr<detail::DirState> state_;
 };
 namespace detail {

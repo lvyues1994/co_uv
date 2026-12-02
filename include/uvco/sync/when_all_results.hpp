@@ -58,6 +58,7 @@ template <class... V> class WhenAllTuple {
     }
 
     Result<Value> await_resume() {
+        state_.endResume();
         if (state_.stoppedEarly) return Result<Value>{Errc::canceled};
         std::size_t const exception = state_.firstException.load(std::memory_order_acquire);
         if (exception != RaceState::none) rethrow(exception, Indices{});
@@ -79,7 +80,9 @@ template <class... V> class WhenAllTuple {
     }
 
     template <std::size_t I> void startOne(std::size_t& skipped) {
-        if (state_.decided()) { // 比赛已决出：不再启动
+        using VI = typename std::tuple_element<I, std::tuple<V...>>::type;
+        if (state_.decided()) { // 比赛已决出：不再启动，当场释放未启动分支持有的 loop 资源
+            std::get<I>(tasks_) = co2::Task<VI>{};
             ++skipped;
             return;
         }
@@ -159,6 +162,8 @@ template <class V> class WhenAllRange {
         for (std::size_t index = 0; index != tasks_.size(); ++index) {
             if (state_.decided()) {
                 skipped += tasks_.size() - index;
+                for (std::size_t j = index; j != tasks_.size(); ++j)
+                    tasks_[j] = co2::Task<V>{};
                 break;
             }
             UVCO_CONTRACT_CHECK(static_cast<bool>(tasks_[index]));
@@ -171,6 +176,7 @@ template <class V> class WhenAllRange {
     }
 
     Result<Value> await_resume() {
+        state_.endResume();
         if (state_.stoppedEarly) return Result<Value>{Errc::canceled};
         std::size_t const exception = state_.firstException.load(std::memory_order_acquire);
         if (exception != RaceState::none) {

@@ -15,9 +15,9 @@
 | `connect(peer)` / `disconnect()` | 可选的默认对端；`send(buf)` 无地址重载走已 connect 的套接字。 |
 | `send(to, buf)` / `send(buf)` | `Result<void>`。发起后**不可取消**。 |
 | `recv(buf)` | `Result<Datagram>`。`Datagram::{size, sender, truncated}`。缓冲区偏小则丢弃多余字节并置 `truncated`。 |
-| `setBroadcast` / `setTtl` | 套接字选项。 |
-| `setMembership` / `setSourceMembership` | 组播加入/离开。group / interfaceAddress / source 含内嵌空字符时返回 `invalid_argument`。 |
-| `setMulticastLoop` / `setMulticastTtl` / `setMulticastInterface` | 组播选项，错误透传 libuv。interfaceAddress 含内嵌空字符时返回 `invalid_argument`。 |
+| `setBroadcast` / `setTtl` | 套接字选项；未 `bind`/`connect` 创建底层套接字前或关闭中调用返回 `bad_descriptor`。 |
+| `setMembership` / `setSourceMembership` | 组播加入/离开。group / interfaceAddress / source 含内嵌空字符时返回 `invalid_argument`；未创建底层套接字或关闭中返回 `bad_descriptor`。 |
+| `setMulticastLoop` / `setMulticastTtl` / `setMulticastInterface` | 组播选项，错误透传 libuv。interfaceAddress 含内嵌空字符时返回 `invalid_argument`；未创建底层套接字或关闭中返回 `bad_descriptor`。 |
 | `sendQueueSize()` / `sendQueueCount()` | 发送队列统计。 |
 | `localAddress()` / `peerAddress()` | `Result<SocketAddress>`。 |
 

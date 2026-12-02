@@ -7,6 +7,7 @@
 #include "test.hpp"
 #include "uvco/core.hpp"
 #include "uvco/sync.hpp"
+#include "uvco/timer.hpp"
 
 namespace {
 
@@ -158,6 +159,28 @@ TEST_CASE("drain processes a same-thread cancel posted after the loop went idle"
     auto const r = uvco::detail::co2compat::TaskAccess::takeResult(task);
     CHECK(not r);
     CHECK(r.error() == uvco::Errc::canceled);
+}
+
+namespace {
+auto timedChannelRecv(uvco::Loop& loop, uvco::Channel<int>& ch)
+    CO2_BEG(co2::Task<uvco::Result<int>>, (loop, ch), uvco::Result<int> r{uvco::Errc::canceled};) {
+    CO2_AWAIT_SET(r, uvco::timeout(loop, std::chrono::seconds{10}, ch.recv()));
+    CO2_RETURN(std::move(r));
+}
+CO2_END
+} // namespace
+
+TEST_CASE("~Loop drains same-thread CancelHook callbacks posted while closing residents") {
+    std::unique_ptr<uvco::Loop> loop{new uvco::Loop};
+    uvco::Channel<int> ch{*loop, 0};
+    auto handle = co2::spawn(*loop, timedChannelRecv(*loop, ch));
+    static_cast<void>(uv_run(loop->raw(), UV_RUN_NOWAIT));
+    CHECK(not handle.isReady());
+    loop.reset();
+    CHECK(handle.isReady());
+    auto const r = uvco::join(handle);
+    CHECK(not r);
+    CHECK(r.error() == uvco::Errc::aborted);
 }
 
 UVCO_TEST_MAIN

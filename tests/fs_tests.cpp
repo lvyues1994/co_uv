@@ -586,6 +586,18 @@ TEST_CASE("fs: non-allocation callback exception rethrows at await_resume") {
  bool caught=false;try {static_cast<void>(uvco::run(loop,otherProjectFail(op)));}catch(int n){caught=n==42;}
  CHECK(caught);
 }
+TEST_CASE("fs: File::close is idempotent on empty and already-closed files") {
+ uvco::Loop loop;
+ fs::File empty;
+ auto op0=empty.close();
+ CHECK(uvco::run(loop,closeStopped(op0)));
+ int fd=::open("/dev/null",O_RDONLY);CHECK(fd>=0);
+ fs::File file{loop,fd};
+ auto op1=file.close();
+ CHECK(uvco::run(loop,closeStopped(op1)));
+ auto op2=file.close();
+ CHECK(uvco::run(loop,closeStopped(op2)));
+}
 int main() {
     int const rc = ::uvco_test::runAll();
     static_cast<void>(::rmdir(scratch().c_str()));

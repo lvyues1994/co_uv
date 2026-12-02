@@ -5,6 +5,7 @@
 
 #include "test.hpp"
 #include "uvco/core/result.hpp"
+#include "uvco/core/run.hpp"
 
 using uvco::Errc;
 using uvco::Result;
@@ -184,6 +185,59 @@ TEST_CASE("Result copy-assign uses const T& when T(T&) is deleted") {
     uvco::Result<CopyFromConstMovable> empty{uvco::Errc::again};
     empty = a;
     CHECK(empty && empty->v == 1);
+}
+
+namespace {
+// Disabling Result(Result&&) allows std::move(Result<CopyOnlyNoMove>) to fall back
+// cleanly to Result(Result const&) without instantiating T(T&&).
+static_assert(std::is_move_constructible<uvco::Result<CopyOnlyNoMove>>::value,
+              "copy-only move-deleted Result falls back to const& copy on rvalues");
+static_assert(std::is_move_assignable<uvco::Result<CopyOnlyNoMove>>::value,
+              "copy-only move-deleted Result falls back to const& copy-assign on rvalues");
+
+auto makeCopyOnlyResult() CO2_BEG(co2::Task<uvco::Result<CopyOnlyNoMove>>, ()) {
+    CO2_RETURN(uvco::Result<CopyOnlyNoMove>{CopyOnlyNoMove{99}});
+}
+CO2_END
+
+struct CopyCounter {
+    static int copies;
+    int v = 0;
+    explicit CopyCounter(int x) noexcept : v(x) {}
+    CopyCounter(CopyCounter const& o) : v(o.v) { ++copies; }
+    CopyCounter(CopyCounter&& o) noexcept : v(o.v) {}
+    CopyCounter& operator=(CopyCounter const&) = delete;
+    CopyCounter& operator=(CopyCounter&&) = delete;
+};
+int CopyCounter::copies = 0;
+} // namespace
+
+TEST_CASE("Result<CopyOnlyNoMove> works with uvco::run and uvco::join") {
+    uvco::Loop loop;
+    auto const r1 = uvco::run(loop, makeCopyOnlyResult());
+    CHECK(r1 && r1->v == 99);
+    auto h = co2::spawn(loop, makeCopyOnlyResult());
+    uvco::drain(loop);
+    auto const r2 = uvco::join(h);
+    CHECK(r2 && r2->v == 99);
+}
+
+TEST_CASE("Result copy-assign performs a single copy when T is nothrow-movable") {
+    CopyCounter::copies = 0;
+    uvco::Result<CopyCounter> a{CopyCounter{10}};
+    uvco::Result<CopyCounter> b{CopyCounter{20}};
+    CHECK(CopyCounter::copies == 0);
+    b = a;
+    CHECK(b && b->v == 10);
+    CHECK(CopyCounter::copies == 1);
+}
+
+TEST_CASE("uv_category message handles zero and unknown error codes without leaking") {
+    CHECK(std::string{uvco::strerror(0)} == "success");
+    std::error_code const ok{0, uvco::uv_category()};
+    CHECK(ok.message() == "success");
+    std::error_code const unknown{-999999, uvco::uv_category()};
+    CHECK(not unknown.message().empty());
 }
 
 UVCO_TEST_MAIN

@@ -11,6 +11,9 @@ set(deps "${work}/deps")
 if(NOT "@co2_BINARY_DIR@" STREQUAL "")
     run("@CMAKE_COMMAND@" "-DCMAKE_INSTALL_PREFIX=${deps}" "-DCMAKE_INSTALL_CONFIG_NAME=${CONFIG}" -P "@co2_BINARY_DIR@/cmake_install.cmake")
 endif()
+if(NOT "@libuv_BINARY_DIR@" STREQUAL "")
+    run("@CMAKE_COMMAND@" "-DCMAKE_INSTALL_PREFIX=${deps}" "-DCMAKE_INSTALL_CONFIG_NAME=${CONFIG}" -P "@libuv_BINARY_DIR@/cmake_install.cmake")
+endif()
 run("@CMAKE_COMMAND@" "-DCMAKE_INSTALL_PREFIX=${work}/stage" "-DCMAKE_INSTALL_CONFIG_NAME=${CONFIG}" -P "@PROJECT_BINARY_DIR@/cmake_install.cmake")
 set(license "${work}/stage/@CMAKE_INSTALL_DATADIR@/licenses/uvco/LICENSE")
 if(NOT EXISTS "${license}")
@@ -35,6 +38,13 @@ foreach(config IN LISTS configs)
     endif()
 endforeach()
 set(prefix "${work}/relocated;${deps};@CMAKE_PREFIX_PATH@")
+set(c_compiler_args)
+if(NOT "@CMAKE_C_COMPILER@" STREQUAL "")
+    list(APPEND c_compiler_args "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@")
+endif()
+if(NOT "@CMAKE_C_FLAGS@" STREQUAL "")
+    list(APPEND c_compiler_args "-DCMAKE_C_FLAGS=@CMAKE_C_FLAGS@")
+endif()
 foreach(mode IN ITEMS installed subdirectory fetchcontent)
     set(extra)
     if(NOT mode STREQUAL "installed")
@@ -43,7 +53,7 @@ foreach(mode IN ITEMS installed subdirectory fetchcontent)
     # Protect list-valued prefix arguments across function(ARGV) expansion.
     string(REPLACE ";" "\;" escaped_prefix "${prefix}")
     run("@CMAKE_COMMAND@" -S "@PROJECT_SOURCE_DIR@/tests/consumer" -B "${work}/${mode}"
-        -G "@CMAKE_GENERATOR@" "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@"
+        -G "@CMAKE_GENERATOR@" ${c_compiler_args}
         "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@" "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
         "-DCMAKE_CXX_FLAGS=@CMAKE_CXX_FLAGS@" "-DCMAKE_EXE_LINKER_FLAGS=@CMAKE_EXE_LINKER_FLAGS@"
         "-DCMAKE_PREFIX_PATH=${escaped_prefix}" "-DUVCO_CONSUMER_MODE=${mode}" ${extra})
@@ -74,9 +84,9 @@ if("@UVCO_ENABLE_KCP@")
         endif()
         string(REPLACE ";" "\;" escaped_prefix "${prefix}")
         run("@CMAKE_COMMAND@" -S "@PROJECT_SOURCE_DIR@/tests/kcp_consumer" -B "${work}/kcp-${mode}"
-            -G "@CMAKE_GENERATOR@" "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@"
+            -G "@CMAKE_GENERATOR@" ${c_compiler_args}
             "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@" "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
-            "-DCMAKE_C_FLAGS=@CMAKE_C_FLAGS@" "-DCMAKE_CXX_FLAGS=@CMAKE_CXX_FLAGS@"
+            "-DCMAKE_CXX_FLAGS=@CMAKE_CXX_FLAGS@"
             "-DCMAKE_EXE_LINKER_FLAGS=@CMAKE_EXE_LINKER_FLAGS@" "-DCMAKE_PREFIX_PATH=${escaped_prefix}"
             "-DUVCO_CONSUMER_MODE=${mode}" ${extra})
         run("@CMAKE_COMMAND@" --build "${work}/kcp-${mode}" --config "${CONFIG}" --parallel 2)

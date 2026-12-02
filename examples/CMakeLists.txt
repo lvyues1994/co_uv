@@ -35,7 +35,9 @@ foreach(name IN LISTS uvco_example_sources)
     uvco_configure_example(${target})
     add_test(NAME ${target} COMMAND ${target})
     # 示例在构建目录写临时文件并使用本目录中的 helper。
-    set_tests_properties(${target} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(${target} PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        TIMEOUT 30)
 endforeach()
 
 target_compile_definitions(uvco-example-06-process-capture PRIVATE
@@ -48,5 +50,6 @@ if(UVCO_ENABLE_KCP)
     uvco_configure_example(uvco-example-10-kcp)
     add_test(NAME uvco-example-10-kcp COMMAND uvco-example-10-kcp)
     set_tests_properties(uvco-example-10-kcp PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        TIMEOUT 30)
 endif()

@@ -154,6 +154,47 @@ TEST_CASE("allResults concurrent completion publishes all branch state"){
  uvco::Loop loop;co2::ThreadPool pool{2};std::atomic<int> arrived{0};auto r=uvco::run(loop,parallelAll(pool,arrived));
  CHECK(!r);CHECK(r.error()==uvco::Errc::invalid_argument);CHECK(arrived.load()==2);
 }
+
+namespace {
+struct EvaluatedRefAwaitable {
+ int const* ptr;
+ bool await_ready() const noexcept { return true; }
+ void await_suspend(co2::coroutine_handle<>) const noexcept {}
+ int const& await_resume() const noexcept { return *ptr; }
+};
+auto copyRefBranches(int const& x)
+ CO2_BEG(co2::Task<uvco::Result<std::tuple<int>>>,(x),uvco::Result<std::tuple<int>> r;) {
+ CO2_AWAIT_SET(r,uvco::whenAllResults(EvaluatedRefAwaitable{&x}));
+ CO2_RETURN(std::move(r));
+} CO2_END
+auto copyRefAny(int const& x)
+ CO2_BEG(co2::Task<uvco::Result<uvco::WhenAnyResult<int>>>,(x),uvco::Result<uvco::WhenAnyResult<int>> r;) {
+ CO2_AWAIT_SET(r,uvco::whenAny(EvaluatedRefAwaitable{&x}));
+ CO2_RETURN(std::move(r));
+} CO2_END
+auto immediateFail() CO2_BEG(co2::Task<uvco::Result<int>>,()) {
+ CO2_RETURN(uvco::Result<int>{uvco::Errc::invalid_argument});
+} CO2_END
+auto holdsTcpOnLoop(uvco::Loop& loop)
+ CO2_BEG(co2::Task<uvco::Result<int>>,(loop),uvco::Tcp tcp{loop};) {
+ CO2_AWAIT(co2::scheduleOn(loop));
+ CO2_RETURN(uvco::Result<int>{tcp.isOpen()?1:0});
+} CO2_END
+auto skipHandleBranch(uvco::Loop& loop)
+ CO2_BEG(co2::Task<uvco::Result<Ints>>,(loop),uvco::Result<Ints> r;) {
+ CO2_AWAIT_SET(r,uvco::whenAllResults(immediateFail(),holdsTcpOnLoop(loop)));
+ CO2_RETURN(std::move(r));
+} CO2_END
+}
+TEST_CASE("whenAllResults and whenAny evaluate non-Task awaitables returning const references"){
+ uvco::Loop loop;int const value=123;
+ auto all=uvco::run(loop,copyRefBranches(value));CHECK(all);CHECK(std::get<0>(*all)==123);
+ auto any=uvco::run(loop,copyRefAny(value));CHECK(any);CHECK(any->index()==0U);CHECK(any->get<0>()==123);
+}
+TEST_CASE("whenAllResults destroys skipped handle-owning branches on the loop thread"){
+ uvco::Loop loop;auto r=uvco::run(loop,skipHandleBranch(loop));
+ CHECK(!r);CHECK(r.error()==uvco::Errc::invalid_argument);
+}
 UVCO_TEST_MAIN
 
 

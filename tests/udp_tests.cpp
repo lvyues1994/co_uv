@@ -252,9 +252,13 @@ TEST_CASE("Udp: ICMP port unreachable on a connected socket -> connection_refuse
     // 错误可能在 recv 挂起之前或之后到达；两种路径都交给这个 recv。
     Result<Datagram> d = uvco::run(loop, recvOnce(udp, buf));
     CHECK(not d && d.error() == Errc::connection_refused);
+    uvco::drain(loop);
+    CHECK(not receiving(udp));
     CHECK(uvco::run(loop, sendConnected(udp, uvco::buffer(msg))));
     d = uvco::run(loop, recvOnce(udp, buf));
     CHECK(not d && d.error() == Errc::connection_refused);
+    uvco::drain(loop);
+    CHECK(not receiving(udp));
     // 连向一个活着的对端后照常工作。
     Udp live{loop};
     SocketAddress const addr = bindLocal(live);
@@ -386,6 +390,64 @@ TEST_CASE("Udp: membership and multicast interface reject strings with an embedd
     CHECK(not s && s.error() == Errc::invalid_argument);
     auto i = udp.setMulticastInterface(iface);
     CHECK(not i && i.error() == Errc::invalid_argument);
+}
+
+auto awaitUdpSendRef(uvco::detail::UdpSendAwaiter& op)
+    CO2_BEG(co2::Task<Result<void>>, (op), Result<void> r;) {
+    CO2_AWAIT_SET(r, op);
+    CO2_RETURN(r);
+}
+CO2_END
+
+auto checkClosingUdpOnTeardown(Udp& rx, Udp& tx, SocketAddress peer, bool& checked)
+    CO2_BEG(co2::Task<>, (rx, tx, peer, checked), std::vector<char> buf; Result<Datagram> d{Errc::canceled};) {
+    buf.resize(16);
+    CO2_AWAIT_SET(d, rx.recv(uvco::buffer(buf)));
+    CHECK(not d && d.error() == Errc::aborted);
+    // During ~Loop teardown, tx is still open (owned) while its block is closing().
+    CHECK(tx.isOpen());
+    CHECK(not tx.bind(loopback()) && tx.bind(loopback()).error() == Errc::bad_descriptor);
+    CHECK(not tx.connect(peer) && tx.connect(peer).error() == Errc::bad_descriptor);
+    CHECK(not tx.setBroadcast(true) && tx.setBroadcast(true).error() == Errc::bad_descriptor);
+    checked = true;
+}
+CO2_END
+
+TEST_CASE("Udp: lvalue UdpSendAwaiter recovers after pre-cancel, rejects null buffer, and closing Udp rejects options") {
+    {
+        Loop loop;
+        Udp rx{loop};
+        Udp tx{loop};
+        SocketAddress const addr = bindLocal(rx);
+        std::string const msg{"reuse-ok"};
+        auto op = tx.send(addr, uvco::buffer(msg));
+
+        co2::stop_source stopped;
+        stopped.request_stop();
+        Result<void> r = uvco::run(loop, awaitUdpSendRef(op), stopped.get_token());
+        CHECK(not r && r.error() == Errc::canceled);
+
+        r = uvco::run(loop, awaitUdpSendRef(op));
+        CHECK(r);
+        std::vector<char> buf(32);
+        Result<Datagram> d = uvco::run(loop, recvOnce(rx, buf));
+        CHECK(text(buf, d) == msg);
+
+        r = uvco::run(loop, sendTo(tx, addr, uvco::ConstBuffer{nullptr, 4}));
+        CHECK(not r && r.error() == Errc::invalid_argument);
+    }
+    {
+        std::unique_ptr<Loop> loop{new Loop};
+        Udp rx{*loop};
+        Udp tx{*loop}; // Unbound Udp: bind/connect during ~Loop must NOT allocate a leaked OS fd!
+        SocketAddress const addr = bindLocal(rx);
+        bool checked = false;
+        auto h = co2::spawn(*loop, checkClosingUdpOnTeardown(rx, tx, addr, checked));
+        static_cast<void>(uv_run(loop->raw(), UV_RUN_NOWAIT));
+        loop.reset();
+        CHECK(checked);
+        uvco::join(h);
+    }
 }
 
 } // namespace

@@ -25,9 +25,12 @@ file(WRITE "${work}/old/include/uv/version.h" "#define UV_VERSION_HEX ((1 << 16)
 file(MAKE_DIRECTORY "${work}/old/lib/cmake/libuv")
 file(WRITE "${work}/old/lib/cmake/libuv/libuvConfig.cmake"
     "add_library(libuv::uv INTERFACE IMPORTED)\nset_target_properties(libuv::uv PROPERTIES INTERFACE_INCLUDE_DIRECTORIES \"${work}/old/include\")\n")
-set(common -G "@CMAKE_GENERATOR@" "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@"
+set(common -G "@CMAKE_GENERATOR@"
     "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@" "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
     "-DCMAKE_CXX_FLAGS=@CMAKE_CXX_FLAGS@" "-DCMAKE_EXE_LINKER_FLAGS=@CMAKE_EXE_LINKER_FLAGS@")
+if(NOT "@CMAKE_C_COMPILER@" STREQUAL "")
+    list(APPEND common "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@")
+endif()
 set(prefix "${work}/valid;${deps};@CMAKE_PREFIX_PATH@")
 string(REPLACE ";" "\;" prefix "${prefix}")
 # Installed co2 + libuv CMake-package discovery, followed by package consumption.
@@ -106,3 +109,10 @@ string(REPLACE "INTERFACE parent_real" "INTERFACE \"$<1:parent_real>\"" wrapper 
 file(WRITE "${work}/parent-wrapper/CMakeLists.txt" "${wrapper}")
 reject("Unsupported source dependency usage" "@CMAKE_COMMAND@" -S "${work}/parent-wrapper" -B "${work}/conditional-wrapper-build" ${common}
     "-DCMAKE_PREFIX_PATH=${fetch_prefix}")
+
+# Source targets with multi-entry BUILD_INTERFACE and CXX_COMPILER_ID options must succeed.
+file(MAKE_DIRECTORY "${work}/source-genex" "${work}/source-genex/empty-inc")
+file(WRITE "${work}/source-genex/CMakeLists.txt"
+    "cmake_minimum_required(VERSION 3.14)\nproject(source_genex LANGUAGES CXX)\nadd_library(parent_uv INTERFACE)\nadd_library(libuv::uv ALIAS parent_uv)\nset_target_properties(parent_uv PROPERTIES INTERFACE_LINK_LIBRARIES \"@UVCO_LIBUV_LINK_LIBRARIES@\" INTERFACE_INCLUDE_DIRECTORIES \"$<BUILD_INTERFACE:${work}/source-genex/empty-inc;@UVCO_LIBUV_INCLUDE_DIRS@>;$<INSTALL_INTERFACE:include>\" INTERFACE_COMPILE_OPTIONS \"$<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>;$<$<CXX_COMPILER_ID:\${CMAKE_CXX_COMPILER_ID}>:-DUVCO_SOURCE_OPT_OK=1>\")\nadd_subdirectory(\"@PROJECT_SOURCE_DIR@\" uvco-source)\n")
+run("@CMAKE_COMMAND@" -S "${work}/source-genex" -B "${work}/source-genex-build" ${common}
+    "-DCMAKE_PREFIX_PATH=${fetch_prefix}" -DUVCO_BUILD_TESTS=OFF -DUVCO_ENABLE_INSTALL=OFF)

@@ -436,14 +436,21 @@ TEST_CASE("Pipe: bind and connect reject paths with an embedded NUL") {
     CHECK(not r && r.error() == Errc::invalid_argument);
 }
 
-#if UV_VERSION_HEX < 0x012E00
-TEST_CASE("Pipe: legacy Unix paths must leave room for the terminating NUL") {
+TEST_CASE("Pipe: Unix paths reject empty strings and always reserve the terminating NUL") {
     std::size_t const capacity = sizeof(sockaddr_un::sun_path);
+    CHECK(uvco::detail::pipePathStatus(std::string{}) == UV_EINVAL);
     CHECK(uvco::detail::pipePathStatus(std::string(capacity - 1, 'x')) == 0);
     CHECK(uvco::detail::pipePathStatus(std::string(capacity, 'x')) == UV_EINVAL);
     CHECK(uvco::detail::pipePathStatus(std::string(capacity + 1, 'x')) == UV_EINVAL);
+
+    uvco::Loop loop;
+    Pipe p{loop};
+    CHECK(not p.bind("") && p.bind("").error() == Errc::invalid_argument);
+    CHECK(not p.bind(std::string(capacity, 'x')) &&
+          p.bind(std::string(capacity, 'x')).error() == Errc::invalid_argument);
+    Result<void> c = uvco::run(loop, connectOnce(p, std::string{}));
+    CHECK(not c && c.error() == Errc::invalid_argument);
 }
-#endif
 
 TEST_CASE("Pipe: bind and connect reject paths longer than the platform socket limit") {
     uvco::Loop loop;
@@ -644,6 +651,42 @@ TEST_CASE("Tcp::setKeepAlive rejects delays exceeding unsigned range instead of 
     auto const r = sock.setKeepAlive(true, huge);
     CHECK(not r && r.error() == Errc::invalid_argument);
     CHECK(sock.setKeepAlive(false));
+}
+
+auto writeManyOnce(Tcp& s, std::vector<uvco::ConstBuffer> const& bufs)
+    CO2_BEG(co2::Task<Result<void>>, (s, bufs), Result<void> r;) {
+    CO2_AWAIT_SET(r, s.write(bufs));
+    CO2_RETURN(r);
+}
+CO2_END
+
+TEST_CASE("Pipe/Tcp: listening stream rejects connect, invalid write buffers fail, and closing Tcp rejects options") {
+    uvco::Loop loop;
+    std::string const path = pipePath("listen-no-connect");
+    static_cast<void>(::unlink(path.c_str()));
+    Pipe listener{loop};
+    CHECK(listener.bind(path));
+    CHECK(listener.listen());
+    Result<void> badConnect = uvco::run(loop, connectOnce(listener, path));
+    CHECK(not badConnect && badConnect.error() == Errc::invalid_argument);
+    static_cast<void>(listener.close());
+    uvco::drain(loop);
+    static_cast<void>(::unlink(path.c_str()));
+
+    Tcp server{loop};
+    Tcp client{loop};
+    Tcp conn;
+    listenLocal(server);
+    uvco::run(loop, connectPair(server, client, conn));
+
+    Result<void> nullWrite = uvco::run(loop, writeOnce(client, uvco::ConstBuffer{nullptr, 4}));
+    CHECK(not nullWrite && nullWrite.error() == Errc::invalid_argument);
+    char byte = 'a';
+    std::vector<uvco::ConstBuffer> overflowBufs{
+        uvco::ConstBuffer{&byte, (std::numeric_limits<std::size_t>::max)()},
+        uvco::ConstBuffer{&byte, 2}};
+    Result<void> overflowWrite = uvco::run(loop, writeManyOnce(client, overflowBufs));
+    CHECK(not overflowWrite && overflowWrite.error() == Errc::invalid_argument);
 }
 
 } // namespace

@@ -218,10 +218,19 @@ template <class Awaitable>
 using AwaitValueOf = OwnedAwaitValue<decltype(
     std::declval<::uvco::detail::co2compat::AwaiterOf<Awaitable>&>().await_resume())>;
 
+template <class V> struct ResultSlotAssign {
+    ::uvco::detail::co2compat::ResultStorage<V>* slot;
+    template <class U> ResultSlotAssign const& operator=(U&& value) const {
+        slot->reset();
+        slot->emplace(std::forward<U>(value));
+        return *this;
+    }
+};
+
 template <class V, class Awaitable>
 auto awaitableTask(Awaitable awaitable)
     CO2_BEG(co2::Task<V>, (awaitable), ::uvco::detail::co2compat::ResultStorage<V> result;) {
-    CO2_AWAIT_SET(result, std::move(awaitable));
+    CO2_AWAIT_SET(ResultSlotAssign<V>{&result}, std::move(awaitable));
     CO2_RETURN(result.take());
 }
 CO2_END
@@ -339,9 +348,9 @@ template <class Sink> void deliver(::uvco::detail::co2compat::ResultStorage<void
 struct RaceState {
     static constexpr std::size_t none = ~std::size_t{0};
 
-    explicit RaceState(bool const any = true) noexcept : stopOnSuccess{any} {}
+    explicit RaceState(bool const any = true) : stopOnSuccess{any} {}
     RaceState(RaceState&& other) noexcept : source{std::move(other.source)}, stopOnSuccess{other.stopOnSuccess} {
-        UVCO_CONTRACT_CHECK(not other.awaiting);
+        UVCO_CONTRACT_CHECK(not other.awaiting && not other.started);
     }
     RaceState(RaceState const&) = delete;
     RaceState& operator=(RaceState const&) = delete;
@@ -350,6 +359,8 @@ struct RaceState {
     // 返回 false：父 stop 已请求（先看取消），不启动任何分支。
     bool begin(co2::coroutine_handle<> const awaiting_, co2::stop_token parent,
                std::size_t const count) {
+        UVCO_CONTRACT_CHECK(not started);
+        started = true;
         if (parent.stop_requested()) {
             stoppedEarly = true;
             return false;
@@ -359,6 +370,11 @@ struct RaceState {
         if (parent.stop_possible())
             forwarding.emplace(std::move(parent), ::uvco::detail::co2compat::ForwardStop{&source});
         return true;
+    }
+
+    void endResume() noexcept {
+        UVCO_CONTRACT_CHECK(started && not std::exchange(resumed, true));
+        forwarding.reset();
     }
 
     bool decided() const noexcept { return decider.load(std::memory_order_acquire) != none; }
@@ -392,6 +408,8 @@ struct RaceState {
     co2::coroutine_handle<> awaiting;
     co2::stop_source source;
     ::uvco::detail::co2compat::LateInit<co2::stop_callback<::uvco::detail::co2compat::ForwardStop>> forwarding;
+    bool started{false};
+    bool resumed{false};
     bool stoppedEarly{false};
     bool stopOnSuccess{true};
 };
@@ -447,6 +465,7 @@ template <class... V> class WhenAnyTuple {
     }
 
     Result<Value> await_resume() {
+        state_.endResume();
         if (state_.stoppedEarly) return Result<Value>{Errc::canceled};
         std::size_t const exception = state_.firstException.load(std::memory_order_acquire);
         if (exception != RaceState::none) rethrow(exception, Indices{});
@@ -472,7 +491,9 @@ template <class... V> class WhenAnyTuple {
     }
 
     template <std::size_t I> void startOne(std::size_t& skipped) {
-        if (state_.decided()) { // 比赛已决出：不再启动
+        using VI = typename std::tuple_element<I, std::tuple<V...>>::type;
+        if (state_.decided()) { // 比赛已决出：不再启动，当场释放未启动分支持有的 loop 资源
+            std::get<I>(tasks_) = co2::Task<VI>{};
             ++skipped;
             return;
         }
@@ -565,6 +586,8 @@ template <class V> class WhenAnyRange {
         for (std::size_t index = 0; index != tasks_.size(); ++index) {
             if (state_.decided()) {
                 skipped += tasks_.size() - index;
+                for (std::size_t j = index; j != tasks_.size(); ++j)
+                    tasks_[j] = co2::Task<V>{};
                 break;
             }
             UVCO_CONTRACT_CHECK(static_cast<bool>(tasks_[index]));
@@ -577,6 +600,7 @@ template <class V> class WhenAnyRange {
     }
 
     Result<Value> await_resume() {
+        state_.endResume();
         if (state_.stoppedEarly) return Result<Value>{Errc::canceled};
         std::size_t const exception = state_.firstException.load(std::memory_order_acquire);
         if (exception != RaceState::none) {

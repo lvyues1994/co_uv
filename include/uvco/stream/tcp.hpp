@@ -110,6 +110,7 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
 
     // flags：例如 UV_TCP_IPV6ONLY。
     Result<void> bind(SocketAddress const& address, unsigned const flags = 0) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         return fromStatus(uv_tcp_bind(raw(), address.raw(), flags));
     }
 
@@ -118,6 +119,7 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
     }
 
     Result<void> setNoDelay(bool const enable) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         return fromStatus(uv_tcp_nodelay(raw(), enable ? 1 : 0));
     }
 
@@ -127,6 +129,7 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
     // 仍能用 unsigned 表示的更大值由库接受；是否合法由平台决定，不另做跨平台封顶。
     Result<void> setKeepAlive(bool const enable,
                               std::chrono::seconds const delay = std::chrono::seconds{60}) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         auto const count = delay.count();
         if (count > 0 &&
             static_cast<std::uint64_t>(count) > (std::numeric_limits<unsigned>::max)()) {
@@ -137,21 +140,27 @@ class Tcp : public detail::StreamHandle<detail::TcpBlock, Tcp> {
     }
 
     Result<SocketAddress> localAddress() const noexcept {
-        sockaddr_storage storage;
+        if (block().closing()) return Errc::bad_descriptor;
+        sockaddr_storage storage{};
         int length = static_cast<int>(sizeof storage);
         int const status =
             uv_tcp_getsockname(raw(), reinterpret_cast<sockaddr*>(&storage), &length);
         if (status < 0) return static_cast<Errc>(status);
-        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage));
+        if (length < 0) return Errc::invalid_argument;
+        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage),
+                                      static_cast<std::size_t>(length));
     }
 
     Result<SocketAddress> peerAddress() const noexcept {
-        sockaddr_storage storage;
+        if (block().closing()) return Errc::bad_descriptor;
+        sockaddr_storage storage{};
         int length = static_cast<int>(sizeof storage);
         int const status =
             uv_tcp_getpeername(raw(), reinterpret_cast<sockaddr*>(&storage), &length);
         if (status < 0) return static_cast<Errc>(status);
-        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage));
+        if (length < 0) return Errc::invalid_argument;
+        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage),
+                                      static_cast<std::size_t>(length));
     }
 
     // 底层 uv_tcp_t（loop 线程上使用；不要 uv_close 它）。

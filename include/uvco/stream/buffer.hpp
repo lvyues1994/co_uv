@@ -33,9 +33,12 @@ inline ConstBuffer buffer(void const* const data, std::size_t const size) noexce
     return ConstBuffer{static_cast<char const*>(data), size};
 }
 
-inline MutableBuffer buffer(std::string& s) noexcept { return MutableBuffer{&s[0], s.size()}; }
+inline MutableBuffer buffer(std::string& s) noexcept {
+    return s.empty() ? MutableBuffer{} : MutableBuffer{&s[0], s.size()};
+}
 inline ConstBuffer buffer(std::string const& s) noexcept { return ConstBuffer{s.data(), s.size()}; }
 ConstBuffer buffer(std::string&&) = delete;
+ConstBuffer buffer(std::string const&&) = delete;
 
 inline MutableBuffer buffer(std::vector<char>& v) noexcept {
     return MutableBuffer{v.data(), v.size()};
@@ -44,6 +47,7 @@ inline ConstBuffer buffer(std::vector<char> const& v) noexcept {
     return ConstBuffer{v.data(), v.size()};
 }
 ConstBuffer buffer(std::vector<char>&&) = delete;
+ConstBuffer buffer(std::vector<char> const&&) = delete;
 
 template <std::size_t N> MutableBuffer buffer(char (&array)[N]) noexcept {
     return MutableBuffer{array, N};

@@ -2,7 +2,6 @@
 #ifndef UVCO_HAS_KCP
 #error "KCP is optional: enable UVCO_ENABLE_KCP and link uvco::kcp"
 #endif
-#include <ikcp.h>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include "uvco/core/result.hpp"
+#include "uvco/kcp/detail/adapter.h"
 #include "uvco/stream/buffer.hpp"
 
 namespace uvco {
@@ -43,17 +43,24 @@ struct CoreOptions {
 // The pinned vendor has unrecoverable OOM paths; see third_party/kcp/VERSION.md.
 class KcpCore {
     struct State {
-        ikcpcb *kcp = nullptr;
+        uvco_kcp_cb *kcp = nullptr;
         KcpOutputSink sink;
         CoreOptions options;
         std::size_t limit = 0;
         std::uint64_t drops = 0;
+        Errc poisonReason = static_cast<Errc>(UV_EPROTO);
         bool inside = false;
         bool poisoned = false;
         State(CoreOptions o, KcpOutputSink s) noexcept : sink{s}, options{o} {}
         ~State() {
             if (kcp)
-                ikcp_release(kcp);
+                uvco_ikcp_release(kcp);
+        }
+        void poison(Errc reason) noexcept {
+            if (!poisoned) {
+                poisoned = true;
+                poisonReason = reason;
+            }
         }
     };
     struct Entry {
@@ -84,18 +91,15 @@ class KcpCore {
         } catch (std::bad_alloc const &) {
             return Errc::no_memory;
         }
-        state->kcp = ikcp_create(conv, state.get());
+        state->kcp = uvco_ikcp_create(conv, state.get());
         if (!state->kcp)
             return Errc::no_memory;
-        if (ikcp_setmtu(state->kcp, static_cast<int>(options.mtu)) < 0)
+        if (uvco_ikcp_configure(state->kcp, static_cast<int>(options.mtu), options.sendWindow,
+                                options.receiveWindow, options.interval, options.fastResend,
+                                options.congestionControl ? 0 : 1, options.stream ? 1 : 0,
+                                options.deadLink, &KcpCore::output) < 0)
             return Errc::no_memory;
         state->limit = (std::min)(options.messageLimit, (options.mtu - 24) * 127);
-        ikcp_wndsize(state->kcp, options.sendWindow, options.receiveWindow);
-        ikcp_nodelay(state->kcp, 1, options.interval, options.fastResend,
-                     options.congestionControl ? 0 : 1);
-        state->kcp->stream = options.stream ? 1 : 0;
-        state->kcp->dead_link = options.deadLink;
-        ikcp_setoutput(state->kcp, &KcpCore::output);
         return KcpCore{std::move(state)};
     }
     std::size_t messageLimit() const noexcept {
@@ -108,13 +112,13 @@ class KcpCore {
         return state_->options.stream;
     }
     std::size_t waitingSegments() const noexcept {
-        return static_cast<std::size_t>(ikcp_waitsnd(state_->kcp));
+        return uvco_ikcp_waitsnd(state_->kcp);
     }
     bool failed() const noexcept {
         return state_->poisoned;
     }
     bool deadLink() const noexcept {
-        return state_->kcp->state == (std::numeric_limits<IUINT32>::max)();
+        return uvco_ikcp_dead_link(state_->kcp) != 0;
     }
     std::uint64_t outputDrops() const noexcept {
         return state_->drops;
@@ -135,30 +139,30 @@ class KcpCore {
     // Whole-datagram validation must precede the mutating native input call.
     Result<void> input(ConstBuffer data) noexcept {
         if (failed())
-            return static_cast<Errc>(UV_EPROTO);
-        if (!validDatagram(data, state_->kcp->conv, state_->options.mtu, streamMode()))
+            return state_->poisonReason;
+        if (!validDatagram(data, uvco_ikcp_conv(state_->kcp), state_->options.mtu, streamMode()))
             return static_cast<Errc>(UV_EPROTO);
         Entry guard{*state_};
-        int const status = ikcp_input(state_->kcp, data.data, static_cast<long>(data.size));
+        int const status = uvco_ikcp_input(state_->kcp, data.data, data.size);
         if (status < 0) {
-            state_->poisoned = true;
-            return static_cast<Errc>(UV_EPROTO);
+            state_->poison(static_cast<Errc>(UV_EPROTO));
+            return state_->poisonReason;
         }
         return {};
     }
     void update(std::uint32_t now) noexcept {
         Entry guard{*state_};
         if (!failed())
-            ikcp_update(state_->kcp, now);
+            uvco_ikcp_update(state_->kcp, now);
     }
     void flush() noexcept {
         Entry guard{*state_};
         if (!failed())
-            ikcp_flush(state_->kcp);
+            uvco_ikcp_flush(state_->kcp);
     }
     std::uint32_t check(std::uint32_t now) const noexcept {
         UVCO_CONTRACT_CHECK(!state_->inside);
-        return ikcp_check(state_->kcp, now);
+        return uvco_ikcp_check(state_->kcp, now);
     }
     // Modular signed difference without implementation-defined unsigned->signed casts.
     static std::uint32_t delayUntil(std::uint32_t now, std::uint32_t deadline) noexcept {
@@ -167,11 +171,17 @@ class KcpCore {
     }
     Result<std::size_t> peekMessageSize() const noexcept {
         if (failed())
-            return static_cast<Errc>(UV_EPROTO);
-        int const size = ikcp_peeksize(state_->kcp);
-        if (size < 0)
+            return state_->poisonReason;
+        std::size_t size = 0;
+        int const status = uvco_ikcp_inspect_recv(state_->kcp, state_->limit, &size);
+        if (status == 0)
+            return size;
+        if (status == -1)
             return Errc::again;
-        return static_cast<std::size_t>(size);
+        Errc const err = status == -3 ? static_cast<Errc>(UV_EMSGSIZE)
+                                      : static_cast<Errc>(UV_EPROTO);
+        state_->poison(err);
+        return err;
     }
     Result<KcpMessage> recvMessage() {
         if (streamMode())
@@ -211,7 +221,7 @@ class KcpCore {
 
   private:
     explicit KcpCore(std::unique_ptr<State> state) noexcept : state_{std::move(state)} {}
-    static int output(char const *bytes, int length, ikcpcb *, void *context) noexcept {
+    static int output(char const *bytes, int length, uvco_kcp_cb *, void *context) noexcept {
         auto &s = *static_cast<State *>(context);
         bool const copied =
             s.sink.tryCopy(s.sink.context, {bytes, static_cast<std::size_t>(length)});
@@ -221,21 +231,21 @@ class KcpCore {
     }
     Result<std::size_t> submit(ConstBuffer data) noexcept {
         if (failed())
-            return static_cast<Errc>(UV_EPROTO);
+            return state_->poisonReason;
         if (data.size != 0 && !data.data)
             return Errc::invalid_argument;
         if (data.size > state_->limit)
             return static_cast<Errc>(UV_EMSGSIZE);
         Entry guard{*state_};
-        int const accepted = ikcp_send(state_->kcp, data.data, static_cast<int>(data.size));
+        int const accepted = uvco_ikcp_send(state_->kcp, data.data, static_cast<int>(data.size));
         if (accepted < 0) {
             // Validated size/mode: -2 is allocation failure, potentially after partial mutation.
-            state_->poisoned = true;
+            state_->poison(Errc::no_memory);
             return Errc::no_memory;
         }
         if (static_cast<std::size_t>(accepted) != data.size) {
             // Message submissions are atomic at the facade; never blindly retry a prefix.
-            state_->poisoned = true;
+            state_->poison(static_cast<Errc>(UV_EPROTO));
             return static_cast<Errc>(UV_EPROTO);
         }
         return static_cast<std::size_t>(accepted);
@@ -244,8 +254,10 @@ class KcpCore {
         auto size = peekMessageSize();
         if (!size)
             return size.error();
-        if (!streamMode() && *size > state_->limit)
+        if (!streamMode() && *size > state_->limit) {
+            state_->poison(static_cast<Errc>(UV_EMSGSIZE));
             return static_cast<Errc>(UV_EMSGSIZE);
+        }
         KcpMessage message;
         try {
             message.resize(*size);
@@ -253,9 +265,9 @@ class KcpCore {
             return Errc::no_memory;
         }
         Entry guard{*state_};
-        int const got = ikcp_recv(state_->kcp, message.data(), static_cast<int>(message.size()));
+        int const got = uvco_ikcp_recv(state_->kcp, message.data(), static_cast<int>(message.size()));
         if (got < 0 || static_cast<std::size_t>(got) != message.size()) {
-            state_->poisoned = true;
+            state_->poison(static_cast<Errc>(UV_EPROTO));
             return static_cast<Errc>(UV_EPROTO);
         }
         return message;

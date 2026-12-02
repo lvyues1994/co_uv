@@ -27,6 +27,9 @@ template <class T> class UVCO_NODISCARD Result;
 namespace detail {
 
 struct DisabledResultCopy { DisabledResultCopy() = delete; };
+struct DisabledResultMove { DisabledResultMove() = delete; };
+struct DisabledResultValueCopy { DisabledResultValueCopy() = delete; };
+struct DisabledResultValueMove { DisabledResultValueMove() = delete; };
 
 inline Errc checkedErrc(Errc const errc) noexcept {
     UVCO_CONTRACT_CHECK(toInt(errc) < 0);
@@ -37,6 +40,9 @@ inline Errc checkedErrc(Errc const errc) noexcept {
 
 template <class T> class UVCO_NODISCARD Result {
     static_assert(not std::is_reference<T>::value, "Result<T&> is not supported");
+    static_assert(not std::is_const<T>::value && not std::is_volatile<T>::value,
+                  "Result<cv T> is not supported");
+    static_assert(not std::is_array<T>::value, "Result<T[N]> is not supported");
     static_assert(not std::is_same<typename std::decay<T>::type, Errc>::value,
                   "Result<Errc> is ambiguous");
 
@@ -50,9 +56,14 @@ template <class T> class UVCO_NODISCARD Result {
         ::new (static_cast<void*>(&value_)) T();
     }
 
-    Result(T const& value) : hasValue_{true} { ::new (static_cast<void*>(&value_)) T(value); }
+    using ValueCopyArg = typename std::conditional<std::is_copy_constructible<T>::value,
+                                                   T const&, detail::DisabledResultValueCopy>::type;
+    using ValueMoveArg = typename std::conditional<std::is_move_constructible<T>::value,
+                                                   T&&, detail::DisabledResultValueMove>::type;
 
-    Result(T&& value) noexcept(std::is_nothrow_move_constructible<T>::value)
+    Result(ValueCopyArg value) : hasValue_{true} { ::new (static_cast<void*>(&value_)) T(value); }
+
+    Result(ValueMoveArg value) noexcept(std::is_nothrow_move_constructible<T>::value)
         : hasValue_{true} {
         ::new (static_cast<void*>(&value_)) T(std::move(value));
     }
@@ -63,6 +74,10 @@ template <class T> class UVCO_NODISCARD Result {
                                                Result const&, detail::DisabledResultCopy>::type;
     using AssignArg = typename std::conditional<std::is_copy_constructible<T>::value,
                                                  Result const&, detail::DisabledResultCopy>::type;
+    using MoveArg = typename std::conditional<std::is_move_constructible<T>::value,
+                                               Result&&, detail::DisabledResultMove>::type;
+    using MoveAssignArg = typename std::conditional<std::is_move_constructible<T>::value,
+                                                     Result&&, detail::DisabledResultMove>::type;
     Result(CopyArg other) : hasValue_{other.hasValue_} {
         if (hasValue_)
             ::new (static_cast<void*>(&value_)) T(other.value_);
@@ -70,7 +85,7 @@ template <class T> class UVCO_NODISCARD Result {
             errc_ = other.errc_;
     }
 
-    Result(Result&& other) noexcept(std::is_nothrow_move_constructible<T>::value)
+    Result(MoveArg other) noexcept(std::is_nothrow_move_constructible<T>::value)
         : hasValue_{other.hasValue_} {
         if (hasValue_)
             ::new (static_cast<void*>(&value_)) T(std::move(other.value_));
@@ -83,7 +98,7 @@ template <class T> class UVCO_NODISCARD Result {
         return *this;
     }
 
-    Result& operator=(Result&& other) noexcept(
+    Result& operator=(MoveAssignArg other) noexcept(
         std::is_nothrow_move_constructible<T>::value) {
         if (this != &other) assign(std::move(other));
         return *this;
@@ -117,7 +132,8 @@ template <class T> class UVCO_NODISCARD Result {
         return hasValue_ ? value_ : static_cast<T>(std::forward<U>(fallback));
     }
     template <class U> T valueOr(U&& fallback) && {
-        return hasValue_ ? std::move(value_) : static_cast<T>(std::forward<U>(fallback));
+        using Source = typename std::conditional<std::is_move_constructible<T>::value, T&&, T const&>::type;
+        return hasValue_ ? static_cast<Source>(value_) : static_cast<T>(std::forward<U>(fallback));
     }
 
     Errc error() const noexcept {
@@ -147,9 +163,13 @@ template <class T> class UVCO_NODISCARD Result {
             T tmp(std::forward<Other>(other).value_);
             value_.~T();
             try {
-                // Copy from a local tmp via const T&, so a deleted T(T&) is not selected.
+                // Move from tmp when T is nothrow-movable to avoid a second copy and
+                // keep the strong guarantee; otherwise copy via const T& so a deleted
+                // T(T&) or T(T&&) is not selected.
                 using ValueRef = typename std::conditional<
-                    std::is_lvalue_reference<Other>::value, T const&, T&&>::type;
+                    std::is_nothrow_move_constructible<T>::value ||
+                        not std::is_lvalue_reference<Other>::value,
+                    T&&, T const&>::type;
                 reconstructFromTmp(static_cast<ValueRef>(tmp));
             } catch (...) {
                 hasValue_ = false;

@@ -129,4 +129,26 @@ TEST_CASE("connect with an empty DnsResolver returns bad_descriptor") {
  auto r=uvco::run(loop,uvco::connect(loop,resolver,"127.0.0.1",1));
  CHECK(not r);CHECK(r.error()==uvco::Errc::bad_descriptor);
 }
+namespace {
+auto emptyTcpTask() CO2_BEG(co2::Task<uvco::Result<uvco::Tcp>>,()) {
+ CO2_RETURN(uvco::Result<uvco::Tcp>{uvco::Tcp{}});
+} CO2_END
+}
+TEST_CASE("connect rejects empty host and guards empty Task or unopened Tcp from custom connector") {
+ uvco::Loop loop;int calls=0;
+ uvco::DnsResolver resolver{loop,{},[&](uvco::Loop&,std::string,std::string,addrinfo)->co2::Task<uvco::Result<std::vector<uvco::SocketAddress>>>{++calls;return {};}};
+ auto emptyHost=uvco::run(loop,uvco::connect(loop,resolver,"",80));
+ CHECK(not emptyHost && emptyHost.error()==uvco::Errc::invalid_argument);
+ CHECK(calls==0);
+
+ uvco::ConnectOptions badTaskOpts;
+ badTaskOpts.connector=[](uvco::Loop&,uvco::SocketAddress){return co2::Task<uvco::Result<uvco::Tcp>>{};};
+ auto r1=uvco::run(loop,uvco::connect(loop,resolver,"127.0.0.1",80,badTaskOpts));
+ CHECK(not r1 && r1.error()==uvco::Errc::invalid_argument);
+
+ uvco::ConnectOptions badTcpOpts;
+ badTcpOpts.connector=[](uvco::Loop&,uvco::SocketAddress){return emptyTcpTask();};
+ auto r2=uvco::run(loop,uvco::connect(loop,resolver,"127.0.0.1",80,badTcpOpts));
+ CHECK(not r2 && r2.error()==uvco::Errc::invalid_argument);
+}
 UVCO_TEST_MAIN

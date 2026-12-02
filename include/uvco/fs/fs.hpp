@@ -82,9 +82,15 @@ inline void rmdirSync(char const* const path) noexcept {
     uv_fs_req_cleanup(&req);
 }
 
+#ifndef _WIN32
+static_assert(sizeof(off_t) >= 8, "uvco::fs requires 64-bit off_t (_FILE_OFFSET_BITS=64)");
+#endif
+
 inline uv_buf_t toUvBuf(char* const data, std::size_t const size) noexcept {
-    // 单次请求最多 UINT_MAX 字节：短读 / 短写本来就是合法结果。
-    auto const len = size > UINT_MAX ? UINT_MAX : static_cast<unsigned>(size);
+    // 单次请求最多 0x7ffff000u（<= INT_MAX），兼容 64 位 macOS/BSD、32 位 POSIX SSIZE_MAX
+    // 与 Linux MAX_RW_COUNT；短读 / 短写本来就是合法结果。
+    constexpr std::size_t maxChunk = 0x7ffff000u;
+    auto const len = size > maxChunk ? static_cast<unsigned>(maxChunk) : static_cast<unsigned>(size);
     return uv_buf_init(data, len);
 }
 
@@ -262,6 +268,12 @@ class FsOp : public uvco::detail::ReqAwaiter<FsOp<Spec>, uv_fs_t, typename Spec:
             } catch (std::bad_alloc const&) {
                 release(*req, detail::Releases<Spec>{});
                 status = UV_ENOMEM;
+            } catch (std::system_error const& e) {
+                release(*req, detail::Releases<Spec>{});
+                if (e.code().category() == uv_category() && e.code().value() < 0)
+                    status = e.code().value();
+                else
+                    self->exception_ = std::current_exception();
             } catch (...) {
                 release(*req, detail::Releases<Spec>{});
                 self->exception_ = std::current_exception();
@@ -284,33 +296,87 @@ using FsyncOp = FsOp<detail::FsyncSpec>;
 using FtruncateOp = FsOp<detail::FtruncateSpec>;
 using FstatOp = FsOp<detail::FstatSpec>;
 // Closing is resource cleanup, not a cancelable operation. Own the fd even
-// before await_suspend, so dropping the awaiter cannot leak it.
-class CloseOp : public uvco::detail::ReqAwaiter<CloseOp, uv_fs_t, void> {
-    using Base = uvco::detail::ReqAwaiter<CloseOp, uv_fs_t, void>;
+// before await_suspend, so dropping the awaiter cannot leak it; an empty/closed
+// fd completes synchronously without touching Loop or the threadpool.
+class CloseOp {
   public:
-    static constexpr bool cancellable = false;
-    static constexpr bool respectStop = false;
-    explicit CloseOp(Loop& loop, uv_file fd = -1) : Base{loop} { spec_.fd=fd; }
-    CloseOp(CloseOp&& other) noexcept : Base{std::move(other)}, spec_{other.spec_} {
-        other.spec_.fd=-1;
+    using result_type = Result<void>;
+
+    CloseOp() noexcept = default;
+    explicit CloseOp(Loop* const loop, uv_file const fd = -1) noexcept : loop_{loop}, fd_{fd} {}
+    explicit CloseOp(Loop& loop, uv_file const fd = -1) noexcept : loop_{&loop}, fd_{fd} {}
+
+    CloseOp(CloseOp const&) = delete;
+    CloseOp& operator=(CloseOp const&) = delete;
+    CloseOp& operator=(CloseOp&&) = delete;
+
+    CloseOp(CloseOp&& other) noexcept
+        : req_(other.req_), loop_{other.loop_}, fd_{std::exchange(other.fd_, -1)} {
+        UVCO_CONTRACT_CHECK(other.state_ == State::idle);
     }
-    ~CloseOp() { if(spec_.fd>=0) detail::closeSync(spec_.fd); }
-    detail::CloseSpec& args() noexcept {
-        UVCO_CONTRACT_CHECK(not this->inFlight()); return spec_;
+
+    ~CloseOp() {
+        UVCO_CONTRACT_CHECK(state_ != State::pending);
+        if (fd_ >= 0) detail::closeSync(fd_);
     }
-    int start(uv_loop_t* loop) {
-        uv_file fd=std::exchange(spec_.fd,-1);
-        int status=uv_fs_close(loop,&req_,fd,&onDone);
-        if(status<0) { uv_fs_req_cleanup(&req_); if(fd>=0) detail::closeSync(fd); }
-        return status;
+
+    void adopt(uv_file const fd) noexcept {
+        UVCO_CONTRACT_CHECK(state_ == State::idle);
+        if (fd_ >= 0 && fd_ != fd) detail::closeSync(fd_);
+        fd_ = fd;
     }
-    Result<void> finish(int status) { return fromStatus(status); }
+
+    uv_file fd() const noexcept { return fd_; }
+
+    bool await_ready() const noexcept { return fd_ < 0 && state_ == State::idle; }
+
+    template <class Promise>
+    bool await_suspend(co2::coroutine_handle<Promise> const waiting) noexcept {
+        UVCO_CONTRACT_CHECK(state_ == State::idle);
+        if (fd_ < 0) return false;
+        UVCO_CONTRACT_CHECK(loop_ != nullptr && loop_->isLoopThread());
+        req_.data = this;
+        waiter_ = waiting;
+        uv_file const fd = std::exchange(fd_, -1);
+        int const status = uv_fs_close(loop_->raw(), &req_, fd, &CloseOp::onDone);
+        if (status < 0) {
+            uv_fs_req_cleanup(&req_);
+            detail::closeSync(fd);
+            status_ = status;
+            state_ = State::done;
+            return false;
+        }
+        state_ = State::pending;
+        return true;
+    }
+
+    Result<void> await_resume() noexcept {
+        if (state_ == State::idle) return {};
+        UVCO_CONTRACT_CHECK(state_ == State::done);
+        state_ = State::idle;
+        waiter_ = nullptr;
+        return fromStatus(std::exchange(status_, 0));
+    }
+
   private:
-    static void onDone(uv_fs_t* r) {
-        int status=r->result<0 ? static_cast<int>(r->result) : 0;
-        uv_fs_req_cleanup(r); Base::complete(r,status);
+    enum class State : unsigned char { idle, pending, done };
+
+    static void onDone(uv_fs_t* const r) noexcept {
+        auto* const self = static_cast<CloseOp*>(r->data);
+        UVCO_CONTRACT_CHECK(self->state_ == State::pending);
+        int const status = r->result < 0 ? static_cast<int>(r->result) : 0;
+        uv_fs_req_cleanup(r);
+        self->status_ = status;
+        self->state_ = State::done;
+        self->waiter_.resume();
     }
-    detail::CloseSpec spec_;
+
+    uv_fs_t req_{};
+    Loop* loop_ = nullptr;
+    co2::coroutine_handle<> waiter_;
+    uv_file fd_ = -1;
+    int status_ = 0;
+    State state_ = State::idle;
 };
 using SendfileOp = FsOp<detail::SendfileSpec>;
 
@@ -369,8 +435,8 @@ class File {
     FstatOp stat() const { return FstatOp{loop(), fd_}; }
 
     // File 立即变空，返回的 awaiter 独占 fd。关闭不受 stop_token 取消；
-    // 未被等待的 awaiter 析构时同步关闭，避免清理阶段丢失所有权。
-    CloseOp close() noexcept { return CloseOp{loop(), release()}; }
+    // 未被等待的 awaiter 析构时同步关闭，避免清理阶段丢失所有权。空/已关闭 File 立即成功完成。
+    UVCO_NODISCARD CloseOp close() noexcept { return CloseOp{loop_, release()}; }
 
   private:
     Loop* loop_ = nullptr;
@@ -531,7 +597,13 @@ struct ScandirSpec {
     static std::vector<DirEntry> project(uv_fs_t& r, Loop&) {
         std::vector<DirEntry> out;
         uv_dirent_t entry;
-        while (uv_fs_scandir_next(&r, &entry) == 0) out.push_back(DirEntry{entry.name, entry.type});
+        int status = 0;
+        while ((status = uv_fs_scandir_next(&r, &entry)) == 0)
+            out.push_back(DirEntry{entry.name, entry.type});
+        if (status != UV_EOF) {
+            if (status == UV_ENOMEM) throw std::bad_alloc{};
+            throw std::system_error{make_error_code(static_cast<Errc>(status))};
+        }
         return out;
     }
 };
@@ -601,7 +673,13 @@ inline auto readFile(Loop& loop, std::string path)
     if (not opened) CO2_RETURN(StringResult{opened.error()});
     file = std::move(*opened);
     for (;;) {
-        if (data.size() - used < 16 * 1024) data.resize(used + 64 * 1024);
+        if (data.size() - used < 16 * 1024) {
+            try {
+                data.resize(used + 64 * 1024);
+            } catch (std::bad_alloc const&) {
+                CO2_RETURN(StringResult{Errc::no_memory});
+            }
+        }
         readOp.args() = detail::ReadSpec{file.fd(), MutableBuffer{&data[used], data.size() - used}, -1};
         CO2_AWAIT_SET(n, readOp);
         if (not n) CO2_RETURN(StringResult{n.error()}); // file 析构时同步关闭
@@ -609,7 +687,7 @@ inline auto readFile(Loop& loop, std::string path)
         used += *n;
     }
     data.resize(used);
-    closeOp.args().fd = file.release();
+    closeOp.adopt(file.release());
     CO2_AWAIT_SET(closed, closeOp);
     if (not closed) CO2_RETURN(StringResult{closed.error()});
     CO2_RETURN(StringResult{std::move(data)});
@@ -633,7 +711,7 @@ inline auto writeFile(Loop& loop, std::string path, std::string data,
         if (*n == 0) CO2_RETURN(Result<void>{static_cast<Errc>(UV_EIO)});
         done += *n;
     }
-    closeOp.args().fd = file.release();
+    closeOp.adopt(file.release());
     CO2_AWAIT_SET(closed, closeOp);
     CO2_RETURN(closed);
 }

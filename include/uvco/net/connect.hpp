@@ -84,10 +84,13 @@ inline bool sameAddress(SocketAddress const &a, SocketAddress const &b) noexcept
     if (a.isIpv4())
         return reinterpret_cast<sockaddr_in const *>(a.raw())->sin_addr.s_addr ==
                reinterpret_cast<sockaddr_in const *>(b.raw())->sin_addr.s_addr;
-    auto *x = reinterpret_cast<sockaddr_in6 const *>(a.raw());
-    auto *y = reinterpret_cast<sockaddr_in6 const *>(b.raw());
-    return x->sin6_scope_id == y->sin6_scope_id &&
-           std::memcmp(&x->sin6_addr, &y->sin6_addr, sizeof(in6_addr)) == 0;
+    if (a.isIpv6()) {
+        auto *x = reinterpret_cast<sockaddr_in6 const *>(a.raw());
+        auto *y = reinterpret_cast<sockaddr_in6 const *>(b.raw());
+        return x->sin6_scope_id == y->sin6_scope_id &&
+               std::memcmp(&x->sin6_addr, &y->sin6_addr, sizeof(in6_addr)) == 0;
+    }
+    return false;
 }
 struct ConnectSlot {
     explicit ConnectSlot(Loop &loop) : ready{loop} {}
@@ -203,24 +206,38 @@ inline auto connectDns(ConnectRaceState &s, std::string host, std::uint16_t port
 }
 CO2_END
 inline auto connectWorker(ConnectRaceState &s, ConnectSlot &slot)
-    CO2_BEG(co2::Task<>,(s,slot),Result<void> ready;Result<Tcp> result{Errc::canceled};) {
+    CO2_BEG(co2::Task<>,(s,slot),Result<void> ready;co2::Task<Result<Tcp>> attempt;
+            Result<Tcp> result{Errc::canceled};) {
     while (!s.done) {
         CO2_AWAIT_SET(ready, slot.ready.wait());
         if (!ready || s.done)
             break;
         slot.ready.reset();
-        CO2_AWAIT_SET(result, timeout(s.loop, s.options.perAttemptTimeout,
-                                      s.options.connector(s.loop, slot.address)));
+        attempt = s.options.connector(s.loop, slot.address);
+        if (!attempt) {
+            result = Errc::invalid_argument;
+        } else {
+            CO2_AWAIT_SET(result,
+                          timeout(s.loop, s.options.perAttemptTimeout, std::move(attempt)));
+        }
         slot.busy = false;
         --s.active;
-        if (result)
-            s.success(*result);
-        else {
+        if (result) {
+            if (!result->isOpen() || &result->loop() != &s.loop) {
+                s.errors[slot.index] = Errc::invalid_argument;
+                s.fastFailure = true;
+            } else if (uv_is_closing(reinterpret_cast<uv_handle_t *>(result->raw())) != 0) {
+                s.errors[slot.index] = Errc::aborted;
+                s.fastFailure = true;
+            } else {
+                s.success(*result);
+            }
+        } else {
             s.errors[slot.index] = result.error();
             s.fastFailure = true;
         }
         s.changed.set();
-        if (result) {
+        if (result && result->isOpen() && &result->loop() == &s.loop) {
             CO2_AWAIT(result->close());
         }
     }
@@ -338,7 +355,7 @@ inline auto connect(Loop &loop, DnsResolver &resolver, std::string host, std::ui
     detail::ConnectRaceState state{loop,resolver,std::move(options)};co2::stop_token token;Result<SocketAddress> numeric{Errc::invalid_argument};) {
     if (not resolver.isOpen())
         CO2_RETURN(Errc::bad_descriptor);
-    if (&resolver.loop() != &loop || host.find('\0') != std::string::npos ||
+    if (&resolver.loop() != &loop || host.empty() || host.find('\0') != std::string::npos ||
         state.options.maxConcurrent == 0 || state.options.maxConcurrent > 64 ||
         state.options.minimumDelay < std::chrono::milliseconds{10} ||
         state.options.attemptDelay < state.options.minimumDelay ||
@@ -358,8 +375,9 @@ inline auto connect(Loop &loop, DnsResolver &resolver, std::string host, std::ui
         state.dnsDone[0] = state.dnsDone[1] = true;
         state.family[numeric->isIpv6() ? 0 : 1].push_back(*numeric);
     }
+    state.slots.reserve(state.options.maxConcurrent);
     for (std::size_t i = 0; i < state.options.maxConcurrent; ++i)
-        state.slots.emplace_back(new detail::ConnectSlot{loop});
+        state.slots.push_back(std::unique_ptr<detail::ConnectSlot>{new detail::ConnectSlot{loop}});
     state.parentCancel.arm(loop, token, &detail::ConnectRaceState::canceled, &state);
     CO2_AWAIT((detail::ConnectGroupAwaiter{detail::connectGroup(state, std::move(host), port),
                                            state.stop.get_token()}));

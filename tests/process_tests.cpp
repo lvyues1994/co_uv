@@ -199,4 +199,38 @@ TEST_CASE("process detach transfers responsibility explicitly") {
  CHECK(::kill(pid,0)==0);CHECK(::kill(pid,SIGKILL)==0);
  int status=0;CHECK(::waitpid(pid,&status,0)==pid);
 }
+TEST_CASE("spawn rejects negative inherit fd, duplicate createPipe, and already-bound createPipe without fd leaks") {
+ auto const base=fds();
+ {
+  uvco::Loop loop;
+  {
+   uvco::ProcessOptions o;o.file=UVCO_TEST_PROCESS_HELPER;o.args={"exit","0"};
+   o.stdio={uvco::ProcessStdio::inherit(-2)};
+   auto p=uvco::spawn(loop,o);
+   CHECK(not p && p.error()==uvco::Errc::invalid_argument);
+  }
+  {
+   uvco::Pipe shared{loop};
+   uvco::ProcessOptions o;o.file=UVCO_TEST_PROCESS_HELPER;o.args={"exit","0"};
+   o.stdio={uvco::ProcessStdio::ignore(),
+            uvco::ProcessStdio::createPipe(shared,false,true),
+            uvco::ProcessStdio::createPipe(shared,false,true)};
+   auto p=uvco::spawn(loop,o);
+   CHECK(not p && p.error()==uvco::Errc::invalid_argument);
+  }
+  {
+   std::string const path=std::string{UVCO_TEST_PROCESS_DIR}+"/already-bound.sock";
+   static_cast<void>(::unlink(path.c_str()));
+   uvco::Pipe opened{loop};CHECK(opened.bind(path));
+   uvco::ProcessOptions o;o.file=UVCO_TEST_PROCESS_HELPER;o.args={"exit","0"};
+   o.stdio={uvco::ProcessStdio::ignore(),uvco::ProcessStdio::createPipe(opened,false,true)};
+   auto p=uvco::spawn(loop,o);
+   CHECK(not p && p.error()==uvco::Errc::invalid_argument);
+   static_cast<void>(opened.close());
+   uvco::drain(loop);
+   static_cast<void>(::unlink(path.c_str()));
+  }
+ }
+ CHECK(fds()==base);
+}
 UVCO_TEST_MAIN

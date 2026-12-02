@@ -1,5 +1,9 @@
 #include <cstdio>
 #if __has_include(<uvco/kcp/core.hpp>)
+// Verify that <uvco/kcp/core.hpp> does not leak vendor macros (INLINE, IOFFSETOF, etc.).
+namespace kcp_macro_hygiene_check {
+enum { INLINE = 11, IOFFSETOF = 22, IWORDS_BIG_ENDIAN = 33 };
+} // namespace kcp_macro_hygiene_check
 #include <uvco/kcp/core.hpp>
 #include <algorithm>
 #include <array>
@@ -182,8 +186,75 @@ static void streamAndDeadLink() {
     CHECK(c->deadLink());
     CHECK(c->outputDrops() > 0);
 }
+static std::vector<char> makePushSegment(std::uint32_t conv, std::uint8_t frg, std::uint32_t sn,
+                                         char const *payload, std::uint32_t len) {
+    std::vector<char> seg(24U + len, 0);
+    auto put32 = [&](std::size_t off, std::uint32_t v) {
+        seg[off + 0] = static_cast<char>(v & 0xffU);
+        seg[off + 1] = static_cast<char>((v >> 8U) & 0xffU);
+        seg[off + 2] = static_cast<char>((v >> 16U) & 0xffU);
+        seg[off + 3] = static_cast<char>((v >> 24U) & 0xffU);
+    };
+    put32(0, conv);
+    seg[4] = static_cast<char>(81); // IKCP_CMD_PUSH
+    seg[5] = static_cast<char>(frg);
+    seg[6] = static_cast<char>(128);
+    put32(12, sn);
+    put32(20, len);
+    if (len != 0)
+        std::memcpy(seg.data() + 24, payload, len);
+    return seg;
+}
+static void fragmentIntegrity() {
+    static_assert(kcp_macro_hygiene_check::INLINE == 11 &&
+                      kcp_macro_hygiene_check::IOFFSETOF == 22 &&
+                      kcp_macro_hygiene_check::IWORDS_BIG_ENDIAN == 33,
+                  "ikcp.h macros must not pollute consumer TUs");
+    // 1. Gap in frg ([sn=0, frg=2] + [sn=1, frg=0]) must fail with EPROTO instead of splicing.
+    {
+        Wire w;
+        auto core = KcpCore::create(55, CoreOptions{}, {&w, &Wire::output});
+        CHECK(core);
+        auto s0 = makePushSegment(55, 2, 0, "aa", 2);
+        auto s1 = makePushSegment(55, 0, 1, "bb", 2);
+        CHECK(core->input(buffer(s0)));
+        CHECK(core->input(buffer(s1)));
+        auto r = core->recvMessage();
+        CHECK(!r && r.error() == static_cast<Errc>(UV_EPROTO));
+        CHECK(core->failed());
+    }
+    // 2. Non-descending frg without final fragment ([frg=1] + [frg=5]) fails immediately.
+    {
+        Wire w;
+        auto core = KcpCore::create(56, CoreOptions{}, {&w, &Wire::output});
+        CHECK(core);
+        auto s0 = makePushSegment(56, 1, 0, "aa", 2);
+        auto s1 = makePushSegment(56, 5, 1, "bb", 2);
+        CHECK(core->input(buffer(s0)));
+        CHECK(core->input(buffer(s1)));
+        auto r = core->recvMessage();
+        CHECK(!r && r.error() == static_cast<Errc>(UV_EPROTO));
+        CHECK(core->failed());
+    }
+    // 3. Accumulated bytes exceeding messageLimit fail early with EMSGSIZE before frg=0 arrives.
+    {
+        Wire w;
+        CoreOptions o;
+        o.messageLimit = 8;
+        auto core = KcpCore::create(57, o, {&w, &Wire::output});
+        CHECK(core);
+        auto s0 = makePushSegment(57, 2, 0, "12345", 5);
+        auto s1 = makePushSegment(57, 1, 1, "67890", 5);
+        CHECK(core->input(buffer(s0)));
+        CHECK(core->input(buffer(s1)));
+        auto r = core->recvMessage();
+        CHECK(!r && r.error() == static_cast<Errc>(UV_EMSGSIZE));
+        CHECK(core->failed());
+    }
+}
 int main() {
     validation();
+    fragmentIntegrity();
     transfer(false, 0);
     transfer(true, 0);
     transfer(true, 0xfffffff0ull);

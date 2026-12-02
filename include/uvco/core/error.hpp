@@ -44,6 +44,7 @@ inline int toInt(Errc const errc) noexcept { return static_cast<int>(errc); }
 
 // uv_strerror：libuv 自己的错误描述（静态存储，永不释放）。
 inline char const* strerror(int const code) noexcept {
+    if (code == 0) return "success";
     if (code == UVCO_EABORTED) return "operation aborted (handle closed or loop destroyed)";
     return uv_strerror(code);
 }
@@ -59,7 +60,12 @@ namespace detail {
 
 struct UvCategory final : std::error_category {
     char const* name() const noexcept override { return "uv"; }
-    std::string message(int const code) const override { return uvco::strerror(code); }
+    std::string message(int const code) const override {
+        if (code == 0) return "success";
+        if (code == UVCO_EABORTED) return "operation aborted (handle closed or loop destroyed)";
+        char buf[128] = {};
+        return uv_strerror_r(code, buf, sizeof buf);
+    }
 };
 
 } // namespace detail

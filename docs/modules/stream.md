@@ -22,7 +22,7 @@
 | --- | --- |
 | `read(buf)` | `Result<size_t>`。拉模式：仅在有读者时 `uv_read_start`，读到一块就 `uv_read_stop`。libuv 直接读进用户缓冲。对端关闭写端后返回 `eof`。同时只能有一个读者。可取消。 |
 | `write(buf)` / `write(bufs)` | `Result<void>`。先 `uv_try_write`，剩余部分 `uv_write` 排队。可并发，按调用顺序。出错时不知道写出了多少字节。 |
-| `shutdown()` | `Result<void>`。等排队的写完成后关闭写端。**不可取消**。 |
+| `shutdown()` | `Result<void>`。等排队的写完成后关闭写端。入口遵守先停止规则；一旦提交给 libuv 后**不可取消**。 |
 | `listen(backlog=128)` / `accept()` | accept 拉模式：没有 accept 挂起时 libuv 可保留一个待接受连接并暂停监听 fd。同时只能有一个 accept。可取消。`accept` 返回 `Result<Tcp>` 或 `Result<Pipe>`。 |
 | `isReadable()` / `isWritable()` / `writeQueueSize()` | 查询。 |
 | `close()` | 见 core 句柄规则。 |
@@ -46,7 +46,7 @@ Unix 域套接字 / Windows 命名管道。**不支持 IPC（传递句柄）**�
 | --- | --- |
 | `Pipe(loop)` | 构造即初始化。 |
 | `Pipe::open(loop, uv_file)` | 与 Tcp::open 相同的所有权规则；初始化失败时返回错误，不接管 fd。 |
-| `bind(path)` / `connect(path)` | 内嵌 NUL 返回 `invalid_argument`。Unix 上超长路径也返回 `invalid_argument`。libuv 1.46+ 使用 `UV_PIPE_NO_TRUNCATE`，1.40–1.45 要求路径和结尾 NUL 一起放入 `sockaddr_un::sun_path`。Windows 由系统校验命名管道名。取消 connect 同样关闭整个 Pipe。 |
+| `bind(path)` / `connect(path)` | 空路径与内嵌 NUL 返回 `invalid_argument`。Unix 上无论 libuv 版本均要求路径和结尾 NUL 一起放入 `sockaddr_un::sun_path`（超长返回 `invalid_argument`）。Windows 由系统校验命名管道名。取消 connect 同样关闭整个 Pipe。 |
 | `localName()` / `peerName()` | `Result<string>`。 |
 
 ### Listener 与 BufferedReader

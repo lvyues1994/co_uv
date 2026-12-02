@@ -564,6 +564,91 @@ TEST_CASE(
     detail::co2compat::TaskAccess::takeResult(task);
 }
 #endif
+
+namespace {
+auto recvKcpSns(Udp &rx, std::size_t count, std::vector<std::uint32_t> &sns)
+    CO2_BEG(co2::Task<>,(rx,count,sns),std::vector<char> buf;Result<Datagram> d{Errc::canceled};std::size_t i=0;) {
+    buf.resize(2048);
+    for (i = 0; i < count; ++i) {
+        CO2_AWAIT_SET(d, rx.recv(buffer(buf)));
+        CHECK(d && d->size >= 24U);
+        std::uint32_t const sn =
+            static_cast<std::uint32_t>(static_cast<unsigned char>(buf[12])) |
+            (static_cast<std::uint32_t>(static_cast<unsigned char>(buf[13])) << 8U) |
+            (static_cast<std::uint32_t>(static_cast<unsigned char>(buf[14])) << 16U) |
+            (static_cast<std::uint32_t>(static_cast<unsigned char>(buf[15])) << 24U);
+        sns.push_back(sn);
+    }
+    CO2_RETURN();
+}
+CO2_END
+auto sendTwoWarm(KcpSession &tx, Udp &rx, std::vector<std::uint32_t> &sns)
+    CO2_BEG(co2::Task<>,(tx,rx,sns),Result<void> r;) {
+    CO2_AWAIT_SET(r, tx.sendMessage(KcpMessage{'a'}));
+    CHECK(r);
+    CO2_AWAIT_SET(r, tx.sendMessage(KcpMessage{'b'}));
+    CHECK(r);
+    CO2_AWAIT(recvKcpSns(rx, 2, sns));
+    CO2_RETURN();
+}
+CO2_END
+auto burstWireOrder(KcpSession &tx, Udp &rx, std::vector<std::uint32_t> &sns)
+    CO2_BEG(co2::Task<>,(tx,rx,sns)) {
+    CO2_AWAIT(co2::whenAll(sendOne(tx, KcpMessage(5000, 'm')), recvKcpSns(rx, 5, sns)));
+    CO2_RETURN();
+}
+CO2_END
+} // namespace
+
+TEST_CASE("KCP endpoint caps pool memory, preserves FIFO packet sn order, and latches abort error") {
+    Loop loop;
+    {
+        KcpEndpointOptions huge;
+        huge.mtu = 65535;
+        huge.packetLimit = 10000;
+        auto bad = KcpEndpoint::create(loop, local(), huge);
+        CHECK(!bad && bad.error() == Errc::invalid_argument);
+    }
+    {
+        Udp rawRx{loop};
+        CHECK(rawRx.bind(local()));
+        auto txEp = KcpEndpoint::create(loop, local());
+        CHECK(txEp);
+        KcpSessionOptions turbo;
+        turbo.core = CoreOptions::turbo();
+        // Send 2 packets on a warm-up session and close it so freePacketHead_ becomes 1 -> 0 -> 2...
+        auto warmSess = txEp->openSession(*rawRx.localAddress(), 98, turbo);
+        CHECK(warmSess);
+        std::vector<std::uint32_t> warmSn;
+        run(loop, sendTwoWarm(*warmSess, rawRx, warmSn));
+        CHECK((warmSn == std::vector<std::uint32_t>{0U, 1U}));
+        run(loop, closeH(*warmSess));
+
+        auto sess = txEp->openSession(*rawRx.localAddress(), 99, turbo);
+        CHECK(sess);
+        std::vector<std::uint32_t> sns;
+        run(loop, burstWireOrder(*sess, rawRx, sns));
+        CHECK((sns == std::vector<std::uint32_t>{0U, 1U, 2U, 3U, 4U}));
+        run(loop, closeH(*sess));
+        run(loop, closeH(*txEp));
+        run(loop, closeH(rawRx));
+        drain(loop);
+    }
+    {
+        KcpEndpointOptions o;
+        o.accept = true;
+        auto ep = KcpEndpoint::create(loop, local(), o);
+        CHECK(ep);
+        ep->abort(Errc::connection_reset);
+        drain(loop);
+        auto openRes = ep->openSession(*SocketAddress::ipv4("127.0.0.1", 9), 1);
+        CHECK(!openRes && openRes.error() == Errc::connection_reset);
+        auto acceptRes = run(loop, emptyAccept(*ep));
+        CHECK(!acceptRes && acceptRes.error() == Errc::connection_reset);
+        run(loop, closeH(*ep));
+        drain(loop);
+    }
+}
 UVCO_TEST_MAIN
 #else
 int main() {

@@ -443,22 +443,24 @@ class DnsResolver {
                                                   addrinfo const &hints = {}) {
         if (!block_)
             return {};
-        static_cast<void>(loop());
+        UVCO_CONTRACT_CHECK(loop().isLoopThread());
         return detail::ResolveAwaiter{*block_, std::move(host), std::move(service), hints};
     }
     void invalidate() noexcept {
         if (!block_)
             return;
-        static_cast<void>(loop());
+        UVCO_CONTRACT_CHECK(loop().isLoopThread());
         block_->invalidate();
     }
     std::size_t cacheSize() const noexcept {
         if (!block_)
             return 0;
-        static_cast<void>(loop());
+        UVCO_CONTRACT_CHECK(loop().isLoopThread());
         return block_->cacheSize();
     }
     UVCO_NODISCARD detail::CloseAwaiter close() noexcept {
+        if (block_ && !block_->orphaned())
+            UVCO_CONTRACT_CHECK(block_->loop().isLoopThread());
         return detail::CloseAwaiter{std::exchange(block_, nullptr)};
     }
 

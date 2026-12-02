@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <climits>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,8 +73,12 @@ class ProcessBlock final : public HandleBlock {
     int start(uv_process_options_t& options) {
         options.exit_cb = &ProcessBlock::onExit;
         int const status = uv_spawn(loop().raw(), &handle, &options);
-        bindHandle();
+        if (handle.type == UV_PROCESS) bindHandle();
         return status;
+    }
+    void discardUninitialized() noexcept {
+        UVCO_CONTRACT_CHECK(handle.type != UV_PROCESS);
+        delete this;
     }
     bool begin(co2::coroutine_handle<> waiter, bool stopped) {
         UVCO_CONTRACT_CHECK(slot_.idle());
@@ -152,6 +157,7 @@ class ProcessWaitAwaiter {
     }
     Result<ExitStatus> await_resume() {
         hook_.disarm();
+        token_ = {};
         started_ = false;
         return block_->take();
     }
@@ -204,7 +210,7 @@ class Process : public detail::Handle<detail::ProcessBlock> {
 #else
         if(!b.privateGroup)return static_cast<Errc>(UV_ENOTSUP);
         if(b.closing())return Errc::aborted;
-        if(b.exited())return static_cast<Errc>(UV_ESRCH);
+        if(b.exited() || b.handle.pid <= 1)return static_cast<Errc>(UV_ESRCH);
         if(signal<0)return Errc::invalid_argument;
 #if defined(WNOWAIT)
         siginfo_t info{};int status;
@@ -234,60 +240,96 @@ inline Result<Process> spawn(Loop& loop, ProcessOptions options) {
 #endif
     if (options.file.empty() || options.file.find('\0') != std::string::npos)
         return Errc::invalid_argument;
-    std::vector<char*> args;
-    args.push_back(&options.file[0]);
-    for (auto& a : options.args) {
-        if (a.find('\0') != std::string::npos) return Errc::invalid_argument;
-        args.push_back(const_cast<char*>(a.c_str()));
-    }
-    args.push_back(nullptr);
-    std::vector<char*> env;
-    for (auto& e : options.env) {
-        if (e.find('\0') != std::string::npos) return Errc::invalid_argument;
-        env.push_back(const_cast<char*>(e.c_str()));
-    }
-    env.push_back(nullptr);
-    if (options.stdio.size() > static_cast<std::size_t>(INT_MAX)) return Errc::invalid_argument;
-    std::vector<uv_stdio_container_t> stdio(options.stdio.size());
-    for (std::size_t i = 0; i < stdio.size(); ++i) {
-        auto const& s = options.stdio[i];
-        int const flags = static_cast<int>(s.flags);
-        int const type = flags & (UV_CREATE_PIPE | UV_INHERIT_FD | UV_INHERIT_STREAM);
-        int const directions = flags & (UV_READABLE_PIPE | UV_WRITABLE_PIPE);
-        if ((flags & ~(UV_CREATE_PIPE | UV_INHERIT_FD | UV_INHERIT_STREAM |
-                       UV_READABLE_PIPE | UV_WRITABLE_PIPE)) != 0 ||
-            (type != UV_IGNORE && type != UV_CREATE_PIPE && type != UV_INHERIT_FD &&
-             type != UV_INHERIT_STREAM) ||
-            (type == UV_CREATE_PIPE ? directions == 0 : directions != 0))
-            return Errc::invalid_argument;
-        stdio[i].flags = s.flags;
-        if ((s.flags & (UV_CREATE_PIPE | UV_INHERIT_STREAM)) != 0) {
-            if (s.pipe == nullptr || not s.pipe->isOpen() || &s.pipe->loop() != &loop)
-                return Errc::invalid_argument;
-            stdio[i].data.stream = reinterpret_cast<uv_stream_t*>(s.pipe->raw());
-        } else stdio[i].data.fd = s.fd;
-    }
     if (options.cwd.find('\0') != std::string::npos) return Errc::invalid_argument;
-    uv_process_options_t raw{};
-    raw.file = options.file.c_str();
-    raw.args = args.data();
-    raw.env = options.inheritEnv && options.env.empty() ? nullptr : env.data();
-    raw.cwd = options.cwd.empty() ? nullptr : options.cwd.c_str();
-    raw.stdio_count = static_cast<int>(stdio.size());
-    raw.stdio = stdio.data();
-    if (options.detached || options.privateGroup) raw.flags |= UV_PROCESS_DETACHED;
-    if (options.setUid) raw.flags |= UV_PROCESS_SETUID;
-    if (options.setGid) raw.flags |= UV_PROCESS_SETGID;
-    raw.uid = options.uid;
-    raw.gid = options.gid;
-    auto* b = new detail::ProcessBlock{loop};
-    b->privateGroup=options.privateGroup || options.detached;
-    int const status = b->start(raw);
-    if (status < 0) {
-        b->closeInternally(); // no child exists, hence no exit callback to await
-        static_cast<void>(b->release({}));
-        return static_cast<Errc>(status);
+    if (options.stdio.size() > static_cast<std::size_t>(INT_MAX)) return Errc::invalid_argument;
+    try {
+        std::vector<char*> args;
+        args.reserve(options.args.size() + 2);
+        args.push_back(&options.file[0]);
+        for (auto& a : options.args) {
+            if (a.find('\0') != std::string::npos) return Errc::invalid_argument;
+            args.push_back(const_cast<char*>(a.c_str()));
+        }
+        args.push_back(nullptr);
+        std::vector<char*> env;
+        env.reserve(options.env.size() + 1);
+        for (auto& e : options.env) {
+            if (e.find('\0') != std::string::npos) return Errc::invalid_argument;
+            env.push_back(const_cast<char*>(e.c_str()));
+        }
+        env.push_back(nullptr);
+        std::vector<uv_stdio_container_t> stdio(options.stdio.size());
+        for (std::size_t i = 0; i < stdio.size(); ++i) {
+            auto const& s = options.stdio[i];
+            int const flags = static_cast<int>(s.flags);
+            int const type = flags & (UV_CREATE_PIPE | UV_INHERIT_FD | UV_INHERIT_STREAM);
+            int const directions = flags & (UV_READABLE_PIPE | UV_WRITABLE_PIPE);
+            if ((flags & ~(UV_CREATE_PIPE | UV_INHERIT_FD | UV_INHERIT_STREAM |
+                           UV_READABLE_PIPE | UV_WRITABLE_PIPE)) != 0 ||
+                (type != UV_IGNORE && type != UV_CREATE_PIPE && type != UV_INHERIT_FD &&
+                 type != UV_INHERIT_STREAM) ||
+                (type == UV_CREATE_PIPE ? directions == 0 : directions != 0))
+                return Errc::invalid_argument;
+            stdio[i].flags = s.flags;
+            if ((s.flags & (UV_CREATE_PIPE | UV_INHERIT_STREAM)) != 0) {
+                if (s.pipe == nullptr || not s.pipe->isOpen() || &s.pipe->loop() != &loop)
+                    return Errc::invalid_argument;
+                auto* const rawHandle = reinterpret_cast<uv_handle_t*>(s.pipe->raw());
+                if (uv_is_closing(rawHandle) != 0) return Errc::invalid_argument;
+                uv_os_fd_t nativeFd{};
+                int const fdStatus = uv_fileno(rawHandle, &nativeFd);
+                if (type == UV_CREATE_PIPE) {
+                    if (fdStatus != UV_EBADF) return Errc::invalid_argument;
+                    for (std::size_t j = 0; j < i; ++j) {
+                        if ((stdio[j].flags & UV_CREATE_PIPE) != 0 &&
+                            stdio[j].data.stream == reinterpret_cast<uv_stream_t*>(s.pipe->raw()))
+                            return Errc::invalid_argument;
+                    }
+                } else if (fdStatus != 0) {
+                    return Errc::invalid_argument;
+                }
+                stdio[i].data.stream = reinterpret_cast<uv_stream_t*>(s.pipe->raw());
+            } else if (type == UV_INHERIT_FD) {
+                if (s.fd < 0) return Errc::invalid_argument;
+                stdio[i].data.fd = s.fd;
+            } else {
+                stdio[i].data.fd = -1;
+            }
+        }
+        uv_process_options_t raw{};
+        raw.file = options.file.c_str();
+        raw.args = args.data();
+        raw.env = options.inheritEnv && options.env.empty() ? nullptr : env.data();
+        raw.cwd = options.cwd.empty() ? nullptr : options.cwd.c_str();
+        raw.stdio_count = static_cast<int>(stdio.size());
+        raw.stdio = stdio.data();
+        if (options.detached || options.privateGroup) raw.flags |= UV_PROCESS_DETACHED;
+        if (options.setUid) raw.flags |= UV_PROCESS_SETUID;
+        if (options.setGid) raw.flags |= UV_PROCESS_SETGID;
+        raw.uid = options.uid;
+        raw.gid = options.gid;
+        auto* b = new detail::ProcessBlock{loop};
+        b->privateGroup = options.privateGroup || options.detached;
+        int const status = b->start(raw);
+        if (status < 0) {
+            if (b->handle.type != UV_PROCESS) {
+                b->discardUninitialized();
+            } else if (b->handle.pid > 0 && not b->exited()) {
+#ifdef SIGKILL
+                static_cast<void>(uv_process_kill(&b->handle, SIGKILL));
+#else
+                static_cast<void>(uv_process_kill(&b->handle, SIGTERM));
+#endif
+                b->abandon();
+            } else {
+                b->closeInternally();
+                static_cast<void>(b->release({}));
+            }
+            return static_cast<Errc>(status);
+        }
+        return Process{b};
+    } catch (std::bad_alloc const&) {
+        return Errc::no_memory;
     }
-    return Process{b};
 }
 } // namespace uvco

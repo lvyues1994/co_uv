@@ -14,7 +14,7 @@
 | --- | --- |
 | `File(loop, fd)` | 接管已打开 fd。只可移动。析构若仍打开则**同步** `uv_fs_close`（无回调）。 |
 | `read` / `write` / `sync` / `truncate` / `stat` | 返回对应 `*Op` awaiter。`offset=-1` 表示从当前位置。 |
-| `close()` | File 立即变空，awaiter 独占 fd。**不可取消**；未被等待的 awaiter 析构时同步关闭。 |
+| `close()` | File 立即变空，awaiter 独占 fd。对空或已关闭的 `File` 幂等成功。**不可取消**；未被等待的 awaiter 析构时同步关闭。 |
 | `release()` / `reset()` / `fd()` / `isOpen()` | 放弃所有权、同步关、查询。 |
 | `open` / `stat` / `lstat` / `unlink` / `mkdir` / `rmdir` / `rename` / `copyfile` | 路径操作，返回 `*Op`。任一路径含内嵌 `\0` 时返回 `invalid_argument`，不提交给 libuv。 |
 | `mkdtemp` / `mkstemp` / `readlink` / `realpath` / `scandir` / `sendfile` | 其余路径与发送文件。路径或模板含内嵌 `\0` 时同样返回 `invalid_argument`（`sendfile` 走已打开的 fd，不经路径）。 |
@@ -39,7 +39,7 @@
 | --- | --- |
 | `FsEvent::watch(loop, path, flags=0)` | 工厂。flags 仅允许 libuv 已知位；`WATCH_ENTRY`/`STAT` 当前拒绝，`RECURSIVE` 为 `ENOTSUP`。QNX 等无 fsevents 的后端返回 `ENOSYS`。 |
 | `watch` / `start` / `stop` / `next()` | `next()` → `Result<FsEventInfo>`（`filename` 为相对名，可能空；`events` 为 `UV_RENAME\|UV_CHANGE` 位，不是操作日志）。32 项 FIFO，同名合并事件位。 |
-| `FsPoll::start(loop, path, interval=1000ms)` | 定时 stat。`next()` → `Result<FsPollChange>`（前后 `uv_stat_t` 拷贝）。路径内嵌空字符或 interval≤0 为 `EINVAL`。 |
+| `FsPoll::start(loop, path, interval=1000ms)` | 定时 stat。`next()` → `Result<FsPollChange>`（前后 `uv_stat_t` 拷贝）。`setInterval()` 用新周期替换底层轮询句柄并开启新纪元（重置基线/队列并中止挂起的 `next()`）。路径内嵌空字符或 interval≤0 为 `EINVAL`。 |
 
 成功的再次 `watch`/`start` 开启新纪元。`stop`/`close` 使挂起的 `next()` 为 `aborted`。
 

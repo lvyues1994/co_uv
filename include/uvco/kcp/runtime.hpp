@@ -1,4 +1,7 @@
 #pragma once
+#ifndef UVCO_HAS_KCP
+#error "KCP is optional: enable UVCO_ENABLE_KCP and link uvco::kcp"
+#endif
 #include "uvco/kcp/core.hpp"
 #include "uvco/kcp/detail/driver_stats.hpp"
 #include "uvco/kcp/detail/pressure.hpp"
@@ -9,9 +12,13 @@
 #include "uvco/timer.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <utility>
 #include <vector>
+#include <co2/co2.hpp>
 
 namespace uvco {
 namespace detail {
@@ -71,18 +78,23 @@ inline bool kcpSamePeer(SocketAddress const &a, SocketAddress const &b) noexcept
 }
 class KcpEndpointBlock final : public HandleBlock {
   public:
+    enum : std::uint32_t { noPacket = ~std::uint32_t{0} };
     struct Packet {
         std::vector<char> data;
         std::size_t length = 0;
         KcpSessionBlock *owner = nullptr;
         SocketAddress peer;
+        std::uint32_t index = 0;
+        std::uint32_t next = noPacket;
         bool queued = false;
-        explicit Packet(std::size_t mtu) : data(mtu) {}
+        Packet(std::size_t mtu, std::uint32_t idx, std::uint32_t nxt)
+            : data(mtu), index{idx}, next{nxt} {}
     };
     struct Candidate {
         SocketAddress peer;
         std::uint32_t conv = 0;
         std::uint64_t expires = 0;
+        std::uint64_t seq = 0;
         std::size_t length = 0;
         std::vector<char> data;
         bool active = false;
@@ -116,9 +128,15 @@ class KcpEndpointBlock final : public HandleBlock {
         for (std::size_t i = 0; i < options.candidateLimit; ++i)
             candidates_.emplace_back(options.mtu);
         sessions_.reserve(options.sessionLimit);
+        activeSessions_.resize(options.sessionLimit, nullptr);
         packets_.reserve(options.packetLimit);
-        for (std::size_t i = 0; i < options.packetLimit; ++i)
-            packets_.emplace_back(options.mtu);
+        for (std::size_t i = 0; i < options.packetLimit; ++i) {
+            std::uint32_t const idx = static_cast<std::uint32_t>(i);
+            std::uint32_t const nxt =
+                (i + 1 < options.packetLimit) ? static_cast<std::uint32_t>(i + 1) : noPacket;
+            packets_.emplace_back(options.mtu, idx, nxt);
+        }
+        freePacketHead_ = options.packetLimit != 0 ? 0u : noPacket;
         rxCompletion_.owner = txCompletion_.owner = this;
         rxCompletion_.rx = true;
     }
@@ -142,6 +160,9 @@ class KcpEndpointBlock final : public HandleBlock {
     bool stopping() const noexcept {
         return stopping_;
     }
+    Errc stopReason() const noexcept {
+        return reason_;
+    }
     bool hasCapacity() const noexcept {
         return sessions_.size() < options_.sessionLimit;
     }
@@ -164,7 +185,7 @@ class KcpEndpointBlock final : public HandleBlock {
     }
     bool beginAccept(co2::coroutine_handle<> waiter, co2::stop_token token, Errc &error) {
         if (stopping_) {
-            error = Errc::aborted;
+            error = reason_;
             return false;
         }
         if (!options_.accept) {
@@ -189,6 +210,7 @@ class KcpEndpointBlock final : public HandleBlock {
     }
     Result<KcpIncoming> takeAccept() noexcept {
         acceptCancel_.disarm();
+        acceptToken_ = {};
         auto taken = accept_.take();
         opEnd();
         return std::move(taken.result);
@@ -273,6 +295,7 @@ class KcpEndpointBlock final : public HandleBlock {
                 c.peer = peer;
                 c.conv = conv;
                 c.expires = now + options_.candidateTtlMs;
+                c.seq = ++nextCandidateSeq_;
                 c.length = data.size;
                 std::memcpy(c.data.data(), data.data, data.size);
                 c.active = true;
@@ -289,23 +312,27 @@ class KcpEndpointBlock final : public HandleBlock {
             return;
         }
         static_cast<void>(candidateCount());
-        for (auto &c : candidates_)
-            if (c.active) {
-                KcpIncoming incoming;
-                incoming.peer = c.peer;
-                incoming.conv = c.conv;
-                incoming.expires_ = c.expires;
-                incoming.endpointId_ = id_;
-                try {
-                    incoming.firstPacket.assign(c.data.data(), c.data.data() + c.length);
-                } catch (std::bad_alloc const &) {
-                    resumeLater(accept_.complete(Errc::no_memory));
-                    return;
-                }
-                c.active = false;
-                resumeLater(accept_.complete(std::move(incoming)));
+        Candidate *oldest = nullptr;
+        for (auto &c : candidates_) {
+            if (c.active && (!oldest || c.seq < oldest->seq))
+                oldest = &c;
+        }
+        if (oldest) {
+            KcpIncoming incoming;
+            incoming.peer = oldest->peer;
+            incoming.conv = oldest->conv;
+            incoming.expires_ = oldest->expires;
+            incoming.endpointId_ = id_;
+            try {
+                incoming.firstPacket.assign(oldest->data.data(),
+                                            oldest->data.data() + oldest->length);
+            } catch (std::bad_alloc const &) {
+                resumeLater(accept_.complete(Errc::no_memory));
                 return;
             }
+            oldest->active = false;
+            resumeLater(accept_.complete(std::move(incoming)));
+        }
     }
     static void cancelAccept(void *p) {
         auto &self = *static_cast<KcpEndpointBlock *>(p);
@@ -315,6 +342,9 @@ class KcpEndpointBlock final : public HandleBlock {
     Packet *nextPacket() noexcept;
     void completePacket(Packet &, Result<void>) noexcept;
     void finishPump(bool rx) noexcept;
+    void enqueueActiveSession(KcpSessionBlock &) noexcept;
+    KcpSessionBlock *popActiveSession() noexcept;
+    void unscheduleActiveSession(KcpSessionBlock &) noexcept;
     void maybeClose() noexcept {
         if (stopping_ && !rxActive_ && !txActive_)
             closeInternally();
@@ -324,18 +354,22 @@ class KcpEndpointBlock final : public HandleBlock {
     KcpEndpointOptions options_;
     std::vector<char> receiveBuffer_;
     std::vector<KcpSessionBlock *> sessions_;
+    std::vector<KcpSessionBlock *> activeSessions_;
     std::vector<Packet> packets_;
     std::vector<Candidate> candidates_;
     WaitSlot<KcpIncoming> accept_;
     CancelHook acceptCancel_;
     co2::stop_token acceptToken_;
-    std::uint64_t id_ = 0, rateWindow_ = 0;
+    std::uint64_t id_ = 0, rateWindow_ = 0, nextCandidateSeq_ = 0;
     std::size_t rateCount_ = 0;
-    std::size_t cursor_ = 0;
+    std::size_t activeHead_ = 0, activeCount_ = 0;
+    std::size_t queuedPacketCount_ = 0;
+    std::uint32_t freePacketHead_ = noPacket;
     co2::stop_source stop_;
     co2::Task<> rxTask_, txTask_;
     Completion rxCompletion_, txCompletion_;
     Packet *activePacket_ = nullptr;
+    Errc reason_ = Errc::aborted;
     bool rxActive_ = false, txActive_ = false, stopping_ = false;
 };
 
@@ -383,6 +417,9 @@ class KcpSessionBlock final : public HandleBlock {
     bool stopping() const noexcept {
         return stopping_;
     }
+    Errc stopReason() const noexcept {
+        return reason_;
+    }
     void retainPacket() noexcept {
         holdBegin();
         ++packetCount_;
@@ -398,6 +435,40 @@ class KcpSessionBlock final : public HandleBlock {
     }
     void releaseRegistration() noexcept {
         holdEnd();
+    }
+    bool hasTxPacket() const noexcept {
+        return txHead_ != KcpEndpointBlock::noPacket;
+    }
+    bool isTxScheduled() const noexcept {
+        return txScheduled_;
+    }
+    void setTxScheduled(bool scheduled) noexcept {
+        txScheduled_ = scheduled;
+    }
+    void appendTxPacket(std::uint32_t idx, std::vector<KcpEndpointBlock::Packet> &pool) noexcept {
+        pool[idx].next = KcpEndpointBlock::noPacket;
+        if (txTail_ == KcpEndpointBlock::noPacket) {
+            txHead_ = txTail_ = idx;
+        } else {
+            pool[txTail_].next = idx;
+            txTail_ = idx;
+        }
+    }
+    std::uint32_t popTxPacket(std::vector<KcpEndpointBlock::Packet> &pool) noexcept {
+        if (txHead_ == KcpEndpointBlock::noPacket)
+            return KcpEndpointBlock::noPacket;
+        std::uint32_t const idx = txHead_;
+        txHead_ = pool[idx].next;
+        if (txHead_ == KcpEndpointBlock::noPacket)
+            txTail_ = KcpEndpointBlock::noPacket;
+        pool[idx].next = KcpEndpointBlock::noPacket;
+        return idx;
+    }
+    std::uint32_t takeTxQueue() noexcept {
+        std::uint32_t const head = txHead_;
+        txHead_ = KcpEndpointBlock::noPacket;
+        txTail_ = KcpEndpointBlock::noPacket;
+        return head;
     }
     KcpSessionStats stats() const noexcept {
         auto s = stats_;
@@ -441,6 +512,10 @@ class KcpSessionBlock final : public HandleBlock {
                 flushRequested_ = true;
         }
         auto messageSize = core_->peekMessageSize();
+        if (!messageSize && messageSize.error() != Errc::again) {
+            stop(messageSize.error());
+            return;
+        }
         if (!core_->streamMode() && messageSize && *messageSize > core_->messageLimit()) {
             stop(static_cast<Errc>(UV_EMSGSIZE));
             return;
@@ -541,12 +616,15 @@ class KcpSessionBlock final : public HandleBlock {
     }
     Result<std::size_t> takeRead() noexcept {
         readBuffer_ = {};
+        readToken_ = {};
         return take(read_, readCancel_);
     }
     Result<KcpMessage> takeReceive() noexcept {
+        receiveToken_ = {};
         return take(receive_, receiveCancel_);
     }
     Result<void> takeSend() noexcept {
+        sendToken_ = {};
         return take(send_, sendCancel_);
     }
     Result<void> takeDrain() noexcept {
@@ -764,10 +842,47 @@ class KcpSessionBlock final : public HandleBlock {
     bool flushRequested_ = false;
     KcpSessionStats stats_;
     std::size_t currentFlushes_ = 0;
+    std::uint32_t txHead_ = KcpEndpointBlock::noPacket;
+    std::uint32_t txTail_ = KcpEndpointBlock::noPacket;
     unsigned dueStreak_ = 0;
     Errc reason_ = Errc::aborted;
-    bool stopping_ = false, backpressured_ = false;
+    bool stopping_ = false, backpressured_ = false, txScheduled_ = false;
 };
+inline void KcpEndpointBlock::enqueueActiveSession(KcpSessionBlock &s) noexcept {
+    if (s.isTxScheduled() || activeSessions_.empty())
+        return;
+    UVCO_CONTRACT_CHECK(activeCount_ < activeSessions_.size());
+    s.setTxScheduled(true);
+    std::size_t const tail = (activeHead_ + activeCount_) % activeSessions_.size();
+    activeSessions_[tail] = &s;
+    ++activeCount_;
+}
+inline KcpSessionBlock *KcpEndpointBlock::popActiveSession() noexcept {
+    UVCO_CONTRACT_CHECK(activeCount_ != 0);
+    KcpSessionBlock *const s = activeSessions_[activeHead_];
+    activeSessions_[activeHead_] = nullptr;
+    activeHead_ = (activeHead_ + 1) % activeSessions_.size();
+    --activeCount_;
+    s->setTxScheduled(false);
+    return s;
+}
+inline void KcpEndpointBlock::unscheduleActiveSession(KcpSessionBlock &s) noexcept {
+    if (!s.isTxScheduled())
+        return;
+    std::size_t const count = activeCount_;
+    activeCount_ = 0;
+    std::size_t const start = activeHead_;
+    for (std::size_t i = 0; i < count; ++i) {
+        KcpSessionBlock *const cur = activeSessions_[(start + i) % activeSessions_.size()];
+        activeSessions_[(start + i) % activeSessions_.size()] = nullptr;
+        if (cur == &s) {
+            cur->setTxScheduled(false);
+        } else {
+            activeSessions_[(activeHead_ + activeCount_) % activeSessions_.size()] = cur;
+            ++activeCount_;
+        }
+    }
+}
 inline KcpSessionBlock *KcpEndpointBlock::find(SocketAddress const &peer,
                                                std::uint32_t conv) noexcept {
     for (auto *s : sessions_)
@@ -780,12 +895,20 @@ inline void KcpEndpointBlock::add(KcpSessionBlock &s) {
     sessions_.push_back(&s);
 }
 inline void KcpEndpointBlock::remove(KcpSessionBlock &s) noexcept {
-    for (auto &p : packets_)
-        if (p.owner == &s && p.queued) {
-            p.owner = nullptr;
-            p.queued = false;
-            s.releasePacket();
-        }
+    unscheduleActiveSession(s);
+    std::uint32_t idx = s.takeTxQueue();
+    while (idx != noPacket) {
+        Packet &p = packets_[idx];
+        std::uint32_t const next = p.next;
+        UVCO_CONTRACT_CHECK(p.owner == &s && p.queued);
+        p.owner = nullptr;
+        p.queued = false;
+        p.next = freePacketHead_;
+        freePacketHead_ = idx;
+        --queuedPacketCount_;
+        s.releasePacket();
+        idx = next;
+    }
     auto found = std::find(sessions_.begin(), sessions_.end(), &s);
     if (found != sessions_.end()) {
         sessions_.erase(found);
@@ -793,27 +916,26 @@ inline void KcpEndpointBlock::remove(KcpSessionBlock &s) noexcept {
     }
 }
 inline bool KcpEndpointBlock::outputRoom(KcpSessionBlock &s) const noexcept {
-    if (s.packetCount() >= s.outputLimit())
-        return false;
-    for (auto const &p : packets_)
-        if (!p.owner)
-            return true;
-    return false;
+    return s.packetCount() < s.outputLimit() && freePacketHead_ != noPacket;
 }
 inline bool KcpEndpointBlock::copyOutput(KcpSessionBlock &s, ConstBuffer data) noexcept {
-    if (stopping_ || data.size > options_.mtu || s.packetCount() >= s.outputLimit())
+    if (stopping_ || data.size > options_.mtu || s.packetCount() >= s.outputLimit() ||
+        freePacketHead_ == noPacket)
         return false;
-    for (auto &p : packets_)
-        if (!p.owner) {
-            std::memcpy(p.data.data(), data.data, data.size);
-            p.length = data.size;
-            p.peer = s.peer();
-            p.owner = &s;
-            p.queued = true;
-            s.retainPacket();
-            return true;
-        }
-    return false;
+    std::uint32_t const idx = freePacketHead_;
+    Packet &p = packets_[idx];
+    freePacketHead_ = p.next;
+    std::memcpy(p.data.data(), data.data, data.size);
+    p.length = data.size;
+    p.peer = s.peer();
+    p.owner = &s;
+    p.queued = true;
+    p.next = noPacket;
+    s.appendTxPacket(idx, packets_);
+    ++queuedPacketCount_;
+    enqueueActiveSession(s);
+    s.retainPacket();
+    return true;
 }
 inline void KcpEndpointBlock::route(Datagram const &packet) noexcept {
     if (stopping_ || packet.truncated || packet.size < 24)
@@ -826,16 +948,19 @@ inline void KcpEndpointBlock::route(Datagram const &packet) noexcept {
         offerCandidate(packet.sender, {receiveBuffer_.data(), packet.size});
 }
 inline KcpEndpointBlock::Packet *KcpEndpointBlock::nextPacket() noexcept {
-    if (stopping_ || sessions_.empty())
+    if (stopping_)
         return nullptr;
-    for (std::size_t n = 0; n < sessions_.size(); ++n) {
-        cursor_ = (cursor_ + 1) % sessions_.size();
-        auto *owner = sessions_[cursor_];
-        for (auto &p : packets_)
-            if (p.queued && p.owner == owner) {
-                p.queued = false;
-                return &p;
-            }
+    while (activeCount_ != 0) {
+        KcpSessionBlock *const owner = popActiveSession();
+        std::uint32_t const idx = owner->popTxPacket(packets_);
+        if (idx == noPacket)
+            continue;
+        Packet &p = packets_[idx];
+        p.queued = false;
+        --queuedPacketCount_;
+        if (owner->hasTxPacket())
+            enqueueActiveSession(*owner);
+        return &p;
     }
     return nullptr;
 }
@@ -843,20 +968,14 @@ inline void KcpEndpointBlock::completePacket(Packet &packet, Result<void> result
     auto *owner = packet.owner;
     packet.owner = nullptr;
     packet.queued = false;
+    packet.next = freePacketHead_;
+    freePacketHead_ = packet.index;
     if (!result)
         owner->stop(result.error());
     owner->releasePacket();
 }
 inline void KcpEndpointBlock::kickTx() noexcept {
-    if (stopping_ || txActive_)
-        return;
-    bool any = false;
-    for (auto const &p : packets_)
-        if (p.queued) {
-            any = true;
-            break;
-        }
-    if (!any)
+    if (stopping_ || txActive_ || queuedPacketCount_ == 0)
         return;
     try {
         txTask_ = transmitPump();
@@ -905,6 +1024,7 @@ inline void KcpEndpointBlock::stop(Errc error) noexcept {
     if (stopping_)
         return;
     stopping_ = true;
+    reason_ = error;
     if (accept_.pending())
         resumeLater(accept_.complete(error));
     for (auto &c : candidates_)
@@ -1174,12 +1294,14 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
     KcpEndpoint() noexcept = default; // 空句柄（isOpen() == false）
     static Result<KcpEndpoint> create(Loop &loop, SocketAddress bind,
                                       KcpEndpointOptions options = {}) {
+        constexpr std::size_t maxPoolBytes = 256u * 1024u * 1024u;
         if (options.mtu < 50 || options.mtu > 65507 || options.packetLimit == 0 ||
             options.packetLimit > 65536 || options.sessionLimit == 0 ||
             options.sessionLimit > 4096 || options.candidateLimit == 0 ||
             options.candidateLimit > 4096 || options.perPeerCandidates == 0 ||
             options.candidatesPerSecond == 0 || options.candidateTtlMs == 0 ||
-            options.candidateTtlMs > 60000)
+            options.candidateTtlMs > 60000 ||
+            options.packetLimit + options.candidateLimit > maxPoolBytes / options.mtu)
             return Errc::invalid_argument;
         auto udp = Udp::create(loop);
         if (!udp)
@@ -1226,6 +1348,8 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
     Result<KcpSession> openSession(KcpIncoming &&incoming, KcpSessionOptions options = {}) {
         if (not isOpen())
             return Errc::bad_descriptor;
+        if (block().stopping())
+            return block().stopReason();
         if (!validIncoming(incoming, options, false))
             return Errc::invalid_argument;
         auto session = openSession(incoming.peer, incoming.conv, options);
@@ -1239,6 +1363,8 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
     Result<KcpStream> openStream(KcpIncoming &&incoming, KcpSessionOptions options = {}) {
         if (not isOpen())
             return Errc::bad_descriptor;
+        if (block().stopping())
+            return block().stopReason();
         if (!validIncoming(incoming, options, true))
             return Errc::invalid_argument;
         auto stream = openStream(incoming.peer, incoming.conv, options);
@@ -1283,7 +1409,7 @@ class KcpEndpoint : public detail::Handle<detail::KcpEndpointBlock> {
                                                 KcpSessionOptions options) {
         auto &endpoint = block();
         if (endpoint.stopping())
-            return Errc::aborted;
+            return endpoint.stopReason();
         if ((!peer.isIpv4() && !peer.isIpv6()) || peer.port() == 0 ||
             options.core.mtu > endpoint.options().mtu || options.lowWater >= options.highWater ||
             options.highWater > options.hardLimit || options.outputLimit == 0 ||

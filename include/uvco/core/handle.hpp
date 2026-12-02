@@ -130,8 +130,12 @@ class HandleBlock : public LoopResident {
 
     // 内部持有（例如排队中的推迟任务）：同样让控制块活着，但不算用户的挂起操作——
     // 句柄照常可以析构。holdEnd() 之后控制块可能已被释放。
-    void holdBegin() noexcept { ++holds_; }
+    void holdBegin() noexcept {
+        if (loop_ != nullptr) UVCO_CONTRACT_CHECK(loop_->isLoopThread());
+        ++holds_;
+    }
     void holdEnd() noexcept {
+        if (loop_ != nullptr) UVCO_CONTRACT_CHECK(loop_->isLoopThread());
         UVCO_CONTRACT_CHECK(holds_ != 0);
         --holds_;
         destroyIfDone();

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.14)
 
-project(uvco VERSION 0.1.0 LANGUAGES C CXX)
+project(uvco VERSION 0.1.0 LANGUAGES CXX)
 
 include(FetchContent)
 
@@ -92,6 +92,9 @@ endif()
 add_library(uvco INTERFACE)
 add_library(uvco::uvco ALIAS uvco)
 target_compile_features(uvco INTERFACE cxx_std_14)
+if(UNIX AND NOT APPLE AND CMAKE_SIZEOF_VOID_P LESS 8)
+    target_compile_definitions(uvco INTERFACE _FILE_OFFSET_BITS=64)
+endif()
 target_include_directories(uvco INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(uvco INTERFACE
@@ -100,14 +103,18 @@ target_link_libraries(uvco INTERFACE
     $<INSTALL_INTERFACE:uvco::dependencies>)
 
 if(UVCO_ENABLE_KCP)
+    enable_language(C)
     add_library(uvco_kcp STATIC src/kcp_adapter.c)
     add_library(uvco::kcp ALIAS uvco_kcp)
-    set_target_properties(uvco_kcp PROPERTIES EXPORT_NAME kcp POSITION_INDEPENDENT_CODE ON)
+    set_target_properties(uvco_kcp PROPERTIES
+        EXPORT_NAME kcp
+        POSITION_INDEPENDENT_CODE ON
+        C_STANDARD 99
+        C_STANDARD_REQUIRED YES)
     target_link_libraries(uvco_kcp PUBLIC uvco::uvco)
     target_compile_definitions(uvco_kcp PUBLIC UVCO_HAS_KCP=1)
-    target_include_directories(uvco_kcp PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/kcp>
-        )
+    target_include_directories(uvco_kcp PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/kcp)
 endif()
 
 if(UVCO_ENABLE_INSTALL)
@@ -115,22 +122,20 @@ if(UVCO_ENABLE_INSTALL)
     include(CMakePackageConfigHelpers)
     target_include_directories(uvco INTERFACE $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
     set(_uvco_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/uvco")
+    install(TARGETS uvco EXPORT uvcoTargets COMPONENT uvco)
+    install(EXPORT uvcoTargets FILE uvcoTargets.cmake NAMESPACE uvco::
+        DESTINATION ${_uvco_package_dir} COMPONENT uvco)
     if(UVCO_ENABLE_KCP)
-        target_include_directories(uvco_kcp PUBLIC
-            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/uvco/detail/kcp>)
-        install(TARGETS uvco_kcp EXPORT uvcoTargets
+        install(TARGETS uvco_kcp EXPORT uvcoKcpTargets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT uvco)
-        install(FILES third_party/kcp/ikcp.h
-            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/uvco/detail/kcp COMPONENT uvco)
+        install(EXPORT uvcoKcpTargets FILE uvcoKcpTargets.cmake NAMESPACE uvco::
+            DESTINATION ${_uvco_package_dir} COMPONENT uvco)
         install(FILES third_party/kcp/LICENSE third_party/kcp/VERSION.md
             DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/uvco/kcp COMPONENT uvco)
     endif()
-    install(TARGETS uvco EXPORT uvcoTargets COMPONENT uvco)
     install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT uvco
         PATTERN "uvco/detail/test_access.hpp" EXCLUDE)
     install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/uvco COMPONENT uvco)
-    install(EXPORT uvcoTargets FILE uvcoTargets.cmake NAMESPACE uvco::
-        DESTINATION ${_uvco_package_dir} COMPONENT uvco)
     configure_package_config_file(cmake/uvcoConfig.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/uvcoConfig.cmake
         INSTALL_DESTINATION ${_uvco_package_dir} PATH_VARS CMAKE_INSTALL_INCLUDEDIR)

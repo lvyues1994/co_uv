@@ -153,6 +153,13 @@ class Loop final : public co2::Scheduler {
         for (;;) {
             closeResidents();
             uv_walk(&loop_, &Loop::closeForeign, this);
+            {
+                std::lock_guard<std::mutex> lock{mutex_};
+                if (callbacks_ != nullptr) {
+                    uv_ref(reinterpret_cast<uv_handle_t*>(&async_));
+                    uv_async_send(&async_);
+                }
+            }
             if (uv_loop_alive(&loop_) == 0) break;
             static_cast<void>(uv_run(&loop_, UV_RUN_ONCE));
         }

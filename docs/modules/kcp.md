@@ -26,7 +26,7 @@
 | `openSession(incoming, options)` / `openStream(incoming, …)` | 把 candidate 升级为会话，并把首包喂进核心。incoming 只能用一次，且须属于该 endpoint、未过期。 |
 | `KcpSession::{sendMessage, recvMessage, drain, stats, abort}` | 消息模式。`KcpMessage` 即 `vector<char>`。`sendMessage` 按值：左值先拷贝。超过 `messageLimit` 时返回 `EMSGSIZE` 且不保留载荷。 |
 | `KcpStream::{readSome, write, drain, stats, abort}` | 字节流。`write` 返回 `Result<size_t>`。 |
-| `KcpSessionOptions` | 含 `core`、`immediateFlushAfterInput`（默认 true）、消息条数/字节高低水位与硬限制、输出队列上限、持续拥塞保护参数。 |
+| `KcpSessionOptions` | 含 `core`、`immediateFlushAfterInput`（默认 true）、以 KCP 待发分片数（`waitingSegments`）计的 `highWater`/`lowWater`/`hardLimit`、输出队列上限、持续拥塞保护参数。 |
 
 ## 语义
 
@@ -34,7 +34,7 @@
 - **取消**：收发等待可取消，为 `canceled`。取消不自动等价于协议 FIN（KCP 没有 FIN）。
 - **关闭**：`close()` / `abort` / `~Loop` 中止挂起操作为 `aborted` 或指定错误。endpoint 关闭会停掉收发泵并关闭底层 UDP。
 - **空句柄**：默认构造的 session / stream / endpoint 未持有控制块。对其操作不崩溃，结果与已关闭句柄一致（`bad_descriptor` 或空查询结果）。
-- **背压**：超过硬限制或持续拥塞保护触发时发送失败；高低水位控制何时挂起/唤醒发送者。
+- **背压**：待发分片数达到 `highWater` 或 `hardLimit` 时挂起发送者，回落到 `lowWater` 以下后按序唤醒；持续拥塞保护触发（超过 `congestionLimit`）时会话失败。
 - **时钟**：由 runtime 用 `uv_hrtime` 转毫秒后传入 `ikcp_update`/`ikcp_check`，再预约下一次 Timer。丢包后即使没有收包事件也会重传。
 
 ## 内部要点

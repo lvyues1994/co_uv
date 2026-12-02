@@ -22,6 +22,7 @@ class SocketAddress {
     SocketAddress() noexcept { std::memset(&storage_, 0, sizeof storage_); }
 
     static Result<SocketAddress> ipv4(char const* const ip, std::uint16_t const port) noexcept {
+        if (ip == nullptr) return Errc::invalid_argument;
         SocketAddress a;
         int const s = uv_ip4_addr(ip, port, reinterpret_cast<sockaddr_in*>(&a.storage_));
         if (s < 0) return static_cast<Errc>(s);
@@ -33,6 +34,7 @@ class SocketAddress {
     }
 
     static Result<SocketAddress> ipv6(char const* const ip, std::uint16_t const port) noexcept {
+        if (ip == nullptr) return Errc::invalid_argument;
         SocketAddress a;
         int const s = uv_ip6_addr(ip, port, reinterpret_cast<sockaddr_in6*>(&a.storage_));
         if (s < 0) return static_cast<Errc>(s);
@@ -45,6 +47,7 @@ class SocketAddress {
 
     // 含 ':' 按 IPv6，否则按 IPv4。std::string 重载拒绝内嵌空字符，避免 c_str() 截断。
     static Result<SocketAddress> parse(char const* const ip, std::uint16_t const port) noexcept {
+        if (ip == nullptr) return Errc::invalid_argument;
         return std::strchr(ip, ':') != nullptr ? ipv6(ip, port) : ipv4(ip, port);
     }
     static Result<SocketAddress> parse(std::string const& ip, std::uint16_t const port) noexcept {
@@ -52,12 +55,22 @@ class SocketAddress {
         return parse(ip.c_str(), port);
     }
 
-    // 从 getsockname / getpeername 的结果构造；未知族得到 AF_UNSPEC。
+    // 从 getsockname / getpeername 的结果构造；未知族或空指针得到 AF_UNSPEC。
     static SocketAddress fromRaw(sockaddr const* const raw) noexcept {
         SocketAddress a;
+        if (raw == nullptr) return a;
         if (raw->sa_family == AF_INET)
             std::memcpy(&a.storage_, raw, sizeof(sockaddr_in));
         else if (raw->sa_family == AF_INET6)
+            std::memcpy(&a.storage_, raw, sizeof(sockaddr_in6));
+        return a;
+    }
+    static SocketAddress fromRaw(sockaddr const* const raw, std::size_t const length) noexcept {
+        SocketAddress a;
+        if (raw == nullptr || length < sizeof(raw->sa_family)) return a;
+        if (raw->sa_family == AF_INET && length >= sizeof(sockaddr_in))
+            std::memcpy(&a.storage_, raw, sizeof(sockaddr_in));
+        else if (raw->sa_family == AF_INET6 && length >= sizeof(sockaddr_in6))
             std::memcpy(&a.storage_, raw, sizeof(sockaddr_in6));
         return a;
     }

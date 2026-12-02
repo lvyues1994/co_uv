@@ -21,8 +21,15 @@ namespace detail {
 struct CaptureState {
     Loop& loop; CaptureOptions options; Process proc; Pipe in,out,err;
     CancelHook hook;bool interrupted=false;int killError=0;std::exception_ptr exception;
-    CaptureState(Loop& l,CaptureOptions io):loop{l},options{std::move(io)},in{l},out{l},err{l}{}
+    CaptureState(Loop& l,CaptureOptions io):loop{l},options{std::move(io)}{}
     ~CaptureState(){hook.disarm();interrupt();}
+    Result<void> initPipes() {
+        auto pIn = Pipe::create(loop); if (!pIn) return pIn.error();
+        auto pOut = Pipe::create(loop); if (!pOut) return pOut.error();
+        auto pErr = Pipe::create(loop); if (!pErr) return pErr.error();
+        in = std::move(*pIn); out = std::move(*pOut); err = std::move(*pErr);
+        return {};
+    }
     static void onCancel(void* p) noexcept {static_cast<CaptureState*>(p)->interrupt();}
     void interrupt() noexcept {
         if(interrupted)return;
@@ -48,11 +55,15 @@ inline auto captureWait(CaptureState& s) CO2_BEG(co2::Task<Result<ExitStatus>>,(
     CO2_AWAIT_SET(token,co2::getStopToken());s.hook.arm(s.loop,token,&CaptureState::onCancel,&s);
     CO2_AWAIT_SET(r,s.proc.wait());CO2_RETURN(r);
 } CO2_END
+inline bool isEarlyStdinClose(Errc const e) noexcept {
+    return e == Errc::broken_pipe || e == Errc::connection_reset || e == Errc::eof;
+}
 inline auto captureInput(CaptureState& s) CO2_BEG(co2::Task<Result<void>>,(s),Result<void> r;co2::stop_token token;) {
     CO2_AWAIT_SET(token,co2::getStopToken());
     if(!token.stop_requested() && s.in.isOpen() && !s.options.input.empty())CO2_AWAIT_SET(r,s.in.write(buffer(s.options.input)));
     CO2_AWAIT(s.in.close());
     if(token.stop_requested())CO2_RETURN(Result<void>{Errc::canceled});
+    if(!r && isEarlyStdinClose(r.error()))CO2_RETURN(Result<void>{});
     CO2_RETURN(r);
 } CO2_END
 inline auto captureOutput(CaptureState& s,Pipe& pipe,std::size_t cap)
@@ -84,7 +95,7 @@ using CaptureValues=std::tuple<ExitStatus,std::string,std::string>;
 } // namespace detail
 inline auto communicate(Loop& loop,ProcessOptions options,CaptureOptions io={})
  CO2_BEG(co2::Task<Result<CaptureResult>>,(loop,options,io),detail::CaptureState state{loop,std::move(io)};
- Result<Process> spawned;Result<detail::CaptureValues> joined;co2::stop_token token;) {
+ Result<void> pipesReady;Result<Process> spawned;Result<detail::CaptureValues> joined;co2::stop_token token;) {
     CO2_AWAIT_SET(token,co2::getStopToken());
     if(token.stop_requested())CO2_RETURN(Result<CaptureResult>{Errc::canceled});
     if(state.options.killSignal<=0)CO2_RETURN(Result<CaptureResult>{Errc::invalid_argument});
@@ -95,6 +106,7 @@ inline auto communicate(Loop& loop,ProcessOptions options,CaptureOptions io={})
         options.privateGroup=true; // a new session/group; never target our own group
 #endif
     }
+    pipesReady=state.initPipes();if(!pipesReady)CO2_RETURN(Result<CaptureResult>{pipesReady.error()});
     options.stdio={ProcessStdio::createPipe(state.in,true,false),ProcessStdio::createPipe(state.out,false,true),ProcessStdio::createPipe(state.err,false,true)};
     spawned=spawn(loop,std::move(options));if(!spawned)CO2_RETURN(Result<CaptureResult>{spawned.error()});
     state.proc=std::move(*spawned);

@@ -208,6 +208,53 @@ TEST_CASE("Unknown conv proposals obey the global cap independently of per-peer 
     run(loop, closeH(*e));
     drain(loop);
 }
+
+auto sendThreeConvs(Udp &udp, SocketAddress to)
+    CO2_BEG(co2::Task<>,(udp,to),std::vector<char> packet;int i=0;Result<void> r;) {
+    packet.assign(25, 0);
+    packet[4] = 81;
+    packet[6] = 127;
+    packet[20] = 1;
+    packet[24] = 'x';
+    for (i = 1; i <= 3; ++i) {
+        packet[0] = static_cast<char>(100 + i);
+        CO2_AWAIT_SET(r, udp.send(to, buffer(packet)));
+        CHECK(r);
+    }
+    CO2_RETURN();
+}
+CO2_END
+auto takeThreeConvs(KcpEndpoint &e, std::vector<std::uint32_t> &convs)
+    CO2_BEG(co2::Task<>,(e,convs),Result<KcpIncoming> c{Errc::canceled};int i=0;) {
+    for (i = 0; i < 3; ++i) {
+        CO2_AWAIT_SET(c, e.acceptPeer());
+        CHECK(c);
+        convs.push_back(c->conv);
+    }
+    CO2_RETURN();
+}
+CO2_END
+TEST_CASE("Queued acceptPeer candidates are delivered in FIFO arrival order") {
+    Loop loop;
+    auto local = *SocketAddress::ipv4("127.0.0.1", 0);
+    KcpEndpointOptions o;
+    o.accept = true;
+    o.candidateLimit = 4;
+    o.perPeerCandidates = 4;
+    auto e = KcpEndpoint::create(loop, local, o);
+    auto u = Udp::create(loop);
+    CHECK(e && u);
+    CHECK(u->bind(local));
+    run(loop, sendThreeConvs(*u, *e->localAddress()));
+    run(loop, settleGlobal(loop, *e));
+    CHECK(e->candidateCount() == 3);
+    std::vector<std::uint32_t> convs;
+    run(loop, takeThreeConvs(*e, convs));
+    CHECK((convs == std::vector<std::uint32_t>{101U, 102U, 103U}));
+    run(loop, closeH(*u));
+    run(loop, closeH(*e));
+    drain(loop);
+}
 UVCO_TEST_MAIN
 #else
 int main() {

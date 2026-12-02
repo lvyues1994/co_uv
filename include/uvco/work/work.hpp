@@ -13,9 +13,12 @@ auto invokeWork(F &fn, co2::stop_token token, int) -> decltype(fn(std::move(toke
 template <class F> auto invokeWork(F &fn, co2::stop_token, long) -> decltype(fn()) {
     return fn();
 }
+template <class T>
+using OwnedWorkValue = typename std::enable_if<
+    !std::is_array<typename std::remove_reference<T>::type>::value, typename std::decay<T>::type>::type;
 template <class F>
 using WorkValue =
-    typename std::decay<decltype(invokeWork(std::declval<F &>(), co2::stop_token{}, 0))>::type;
+    OwnedWorkValue<decltype(invokeWork(std::declval<F &>(), co2::stop_token{}, 0))>;
 template <class R> struct WorkResult {
     template <class F>
     static void run(F &fn, co2::stop_token token, co2compat::ResultStorage<R> &out) {
@@ -76,7 +79,7 @@ template <class F> class Work final : public ReqAwaiter<Work<F>, uv_work_t, Work
     }
     void prepareSource(std::false_type) noexcept {}
     static void onWork(uv_work_t *req) noexcept {
-        auto &self = *static_cast<Work *>(req->data);
+        auto &self = *static_cast<Work *>(static_cast<Base *>(req->data));
         try {
             WorkResult<R>::run(self.fn_, self.source_.get_token(), self.out_);
         } catch (...) {

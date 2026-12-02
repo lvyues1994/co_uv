@@ -13,9 +13,10 @@ class TcpListener {
     TcpListener& operator=(TcpListener const&)=delete;
     Result<void> bind(SocketAddress const& address, unsigned flags=0) noexcept {return stream_.bind(address,flags);}
     Result<void> listen(int backlog=128) noexcept {return stream_.listen(backlog);}
-    auto accept() noexcept {return stream_.accept();}
-    auto close() noexcept {return stream_.close();}
+    UVCO_NODISCARD auto accept() noexcept {return stream_.accept();}
+    UVCO_NODISCARD auto close() noexcept {return stream_.close();}
     bool isOpen() const noexcept {return stream_.isOpen();}
+    explicit operator bool() const noexcept {return isOpen();}
     Loop& loop() const noexcept {return stream_.loop();}
     Result<SocketAddress> localAddress() const noexcept {return stream_.localAddress();}
   private:
@@ -32,9 +33,10 @@ class PipeListener {
     PipeListener& operator=(PipeListener const&)=delete;
     Result<void> bind(std::string const& path) noexcept {return stream_.bind(path);}
     Result<void> listen(int backlog=128) noexcept {return stream_.listen(backlog);}
-    auto accept() noexcept {return stream_.accept();}
-    auto close() noexcept {return stream_.close();}
+    UVCO_NODISCARD auto accept() noexcept {return stream_.accept();}
+    UVCO_NODISCARD auto close() noexcept {return stream_.close();}
     bool isOpen() const noexcept {return stream_.isOpen();}
+    explicit operator bool() const noexcept {return isOpen();}
     Loop& loop() const noexcept {return stream_.loop();}
     Result<std::string> localName() const {return stream_.localName();}
   private:

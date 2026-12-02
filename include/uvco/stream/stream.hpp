@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstddef>
 #include <limits>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,15 @@ class StreamBlock : public HandleBlock {
     void beginOp() noexcept { opBegin(); }
     void endOp() noexcept { opEnd(); }
 
+    void closeForCancel() noexcept {
+        closedByCancel_ = true;
+        closeInternally();
+    }
+    bool closedByCancel() const noexcept { return closedByCancel_; }
+    bool isListening() const noexcept { return listening_; }
+    bool isConnecting() const noexcept { return connecting_; }
+    void setConnecting(bool const value) noexcept { connecting_ = value; }
+
     bool hasReadReservation() const noexcept { return !readSlot_.idle(); }
 
     // ---- read ----
@@ -88,20 +98,23 @@ class StreamBlock : public HandleBlock {
             readSlot_.set(static_cast<Errc>(static_cast<int>(readEnd_)));
             return false;
         }
+        readBuf_ = buf;
         int const status = uv_read_start(stream(), &StreamBlock::onAlloc, &StreamBlock::onRead);
         if (status < 0) {
+            readBuf_ = MutableBuffer{};
             readSlot_.set(static_cast<Errc>(static_cast<int>(status)));
             return false;
         }
-        readBuf_ = buf;
         readSlot_.pend(waiter);
         opBegin();
+        readToken_ = token;
         readCancel_.arm(loop(), std::move(token), &StreamBlock::onReadCancel, this);
         return true;
     }
 
     Result<std::size_t> resumeRead() noexcept {
         readCancel_.disarm();
+        readToken_ = {};
         auto taken = readSlot_.take();
         readBuf_ = MutableBuffer{};
         if (taken.suspended) opEnd();
@@ -113,6 +126,7 @@ class StreamBlock : public HandleBlock {
     int listen(int const backlog) noexcept {
         UVCO_CONTRACT_CHECK(loop().isLoopThread());
         if (closing()) return UV_EBADF;
+        if (connecting_) return UV_EINVAL;
         int const status = uv_listen(stream(), backlog, &StreamBlock::onConnection);
         if (status == 0) listening_ = true;
         return status;
@@ -146,6 +160,7 @@ class StreamBlock : public HandleBlock {
         }
         acceptSlot_.pend(waiter);
         opBegin();
+        acceptToken_ = token;
         acceptCancel_.arm(loop(), std::move(token), &StreamBlock::onAcceptCancel, this);
         return true;
     }
@@ -153,6 +168,7 @@ class StreamBlock : public HandleBlock {
     // 成功时返回新连接的控制块（调用者接管所有权）。
     Result<StreamBlock*> resumeAccept() noexcept {
         acceptCancel_.disarm();
+        acceptToken_ = {};
         auto taken = acceptSlot_.take();
         if (taken.suspended) opEnd();
         return std::move(taken.result);
@@ -167,9 +183,18 @@ class StreamBlock : public HandleBlock {
     virtual Result<StreamBlock*> newPeer() noexcept = 0;
 
     void abortPending() noexcept override {
-        // uv_close 已经停止读和监听。
-        if (readSlot_.pending()) finishRead(UVCO_EABORTED, Resume::later);
-        if (acceptSlot_.pending()) finishAccept(UVCO_EABORTED, Resume::later);
+        // uv_close 已经停止读和监听。若关闭来自同流操作的 stop_token 取消，且当前等待者
+        // 自身的 stop_token 也已请求，则保持 canceled 语义而不降级为 aborted。
+        if (readSlot_.pending()) {
+            ssize_t const reason =
+                (closedByCancel_ && readToken_.stop_requested()) ? UV_ECANCELED : UVCO_EABORTED;
+            finishRead(reason, Resume::later);
+        }
+        if (acceptSlot_.pending()) {
+            int const reason =
+                (closedByCancel_ && acceptToken_.stop_requested()) ? UV_ECANCELED : UVCO_EABORTED;
+            finishAccept(reason, Resume::later);
+        }
         if (peer_ != nullptr) static_cast<void>(std::exchange(peer_, nullptr)->release({}));
     }
 
@@ -185,7 +210,7 @@ class StreamBlock : public HandleBlock {
 
     static void onAlloc(uv_handle_t* const handle, std::size_t, uv_buf_t* const buf) noexcept {
         StreamBlock& self = fromData<StreamBlock>(handle->data);
-        if (self.readSlot_.pending()) {
+        if (self.readBuf_.data != nullptr) {
             std::size_t const size =
                 self.readBuf_.size < maxBufLen() ? self.readBuf_.size : maxBufLen();
             *buf = makeUvBuf(self.readBuf_.data, size); // 直接读进读者的缓冲区
@@ -217,6 +242,7 @@ class StreamBlock : public HandleBlock {
     }
 
     void finishRead(ssize_t const status, Resume const how) noexcept {
+        readBuf_ = MutableBuffer{};
         Result<std::size_t> result = status < 0
             ? Result<std::size_t>{static_cast<Errc>(static_cast<int>(status))}
             : Result<std::size_t>{static_cast<std::size_t>(status)};
@@ -277,6 +303,7 @@ class StreamBlock : public HandleBlock {
     WaitSlot<std::size_t> readSlot_;
     MutableBuffer readBuf_;
     ssize_t readEnd_ = 0; // 0，或粘性的 UV_EOF / 错误码
+    co2::stop_token readToken_;
     CancelHook readCancel_;
 
     // accept
@@ -285,6 +312,9 @@ class StreamBlock : public HandleBlock {
     StreamBlock* accepted_ = nullptr; // 已接受、等待交给 accept() 的连接
     int listenError_ = 0;
     bool listening_ = false;
+    bool connecting_ = false;
+    bool closedByCancel_ = false;
+    co2::stop_token acceptToken_;
     CancelHook acceptCancel_;
 };
 
@@ -328,16 +358,21 @@ template <class Self, class Block> class AcceptAwaiter {
 // write：快路径 uv_try_write 一次写完时不分配；否则按需分配 uv_write_t。
 // 大小控制在 co2 的内联槽（8 个指针）以内。
 class WriteAwaiter {
+    using BufVec = std::vector<ConstBuffer>;
+
   public:
     WriteAwaiter(StreamBlock& block, ConstBuffer const one) noexcept
         : block_{&block}, one_{one}, single_{true} {}
-    WriteAwaiter(StreamBlock& block, std::vector<ConstBuffer> many) noexcept
+    WriteAwaiter(StreamBlock& block, BufVec many) noexcept
         : block_{&block}, many_{std::move(many)}, single_{false} {}
 
     WriteAwaiter(WriteAwaiter&& other) noexcept
-        : block_{other.block_}, one_{other.one_}, many_{std::move(other.many_)},
-          single_{other.single_} {
+        : block_{std::move(other.block_)}, single_{other.single_} {
         UVCO_CONTRACT_CHECK(other.req_ == nullptr && not other.started_);
+        if (single_)
+            ::new (static_cast<void*>(&one_)) ConstBuffer(other.one_);
+        else
+            ::new (static_cast<void*>(&many_)) BufVec(std::move(other.many_));
     }
     WriteAwaiter(WriteAwaiter const&) = delete;
     WriteAwaiter& operator=(WriteAwaiter const&) = delete;
@@ -347,6 +382,7 @@ class WriteAwaiter {
         // 写在途时销毁：libuv 仍持有请求。
         UVCO_CONTRACT_CHECK(req_ == nullptr || not req_->pending);
         delete req_;
+        if (not single_) many_.~BufVec();
     }
 
     bool await_ready() const noexcept { return false; }
@@ -354,7 +390,9 @@ class WriteAwaiter {
     template <class Promise> bool await_suspend(co2::coroutine_handle<Promise> const waiting) {
         UVCO_CONTRACT_CHECK(block_->loop().isLoopThread());
         UVCO_CONTRACT_CHECK(req_ == nullptr && not started_);
-        if (::uvco::detail::co2compat::stopTokenOf(waiting).stop_requested()) {
+        canceled_ = false;
+        co2::stop_token token = ::uvco::detail::co2compat::stopTokenOf(waiting);
+        if (token.stop_requested()) {
             status_ = UV_ECANCELED;
             return false;
         }
@@ -362,14 +400,15 @@ class WriteAwaiter {
             status_ = UV_EBADF;
             return false;
         }
-        bool const pending = start(waiting);
-        if (pending) req_->cancel.arm(block_->loop(), ::uvco::detail::co2compat::stopTokenOf(waiting), &WriteAwaiter::onCancel, this);
+        bool const pending = start(waiting, token);
+        if (pending) req_->cancel.arm(block_->loop(), std::move(token), &WriteAwaiter::onCancel, this);
         return pending;
     }
 
     Result<void> await_resume() noexcept {
         if (req_) req_->cancel.disarm();
         int const status = status_;
+        canceled_ = false;
         delete std::exchange(req_, nullptr);
         if (std::exchange(started_, false)) block_->endOp(); // 最后访问控制块
         return fromStatus(status);
@@ -380,13 +419,14 @@ class WriteAwaiter {
         uv_write_t req;
         co2::coroutine_handle<> waiter;
         WriteAwaiter* self;
+        co2::stop_token token;
         bool pending;
         CancelHook cancel;
     };
 
     static constexpr std::size_t inlineBufs = 8;
 
-    bool start(co2::coroutine_handle<> const waiting) {
+    bool start(co2::coroutine_handle<> const waiting, co2::stop_token const& token) {
         ConstBuffer const* const in = single_ ? &one_ : many_.data();
         std::size_t const count = single_ ? 1 : many_.size();
 
@@ -401,8 +441,10 @@ class WriteAwaiter {
         unsigned n = 0;
         for (std::size_t i = 0; i < count; ++i) {
             if (in[i].size == 0) continue;
-            if (static_cast<unsigned long long>(in[i].size) >
+            if (in[i].data == nullptr ||
+                static_cast<unsigned long long>(in[i].size) >
                     static_cast<unsigned long long>((std::numeric_limits<UvBufLen>::max)()) ||
+                in[i].size > (std::numeric_limits<std::size_t>::max)() - total ||
                 n == UINT_MAX) {
                 status_ = UV_EINVAL;
                 return false;
@@ -417,7 +459,7 @@ class WriteAwaiter {
 
         uv_stream_t* const stream = block_->stream();
         int const tried = uv_try_write(stream, bufs, n);
-        if (tried < 0 && tried != UV_EAGAIN) {
+        if (tried < 0 && tried != UV_EAGAIN && tried != UV_ENOSYS) {
             status_ = tried;
             return false;
         }
@@ -439,6 +481,7 @@ class WriteAwaiter {
         req_->req.data = req_;
         req_->waiter = waiting;
         req_->self = this;
+        req_->token = token;
         int const status =
             uv_write(&req_->req, stream, bufs + first, n - first, &WriteAwaiter::onWrite);
         if (status < 0) {
@@ -455,21 +498,27 @@ class WriteAwaiter {
 
     static void onCancel(void* context) noexcept {
         auto& self = *static_cast<WriteAwaiter*>(context);
-        if (!self.req_ || !self.req_->pending || self.block_->closing()) return;
+        if (!self.req_ || !self.req_->pending) return;
+        if (self.block_->closing() && !self.block_->closedByCancel()) return;
         self.canceled_ = true;
-        self.block_->closeInternally(); // wait for onWrite before releasing user buffers
+        self.block_->closeForCancel(); // wait for onWrite before releasing user buffers
     }
     static void onWrite(uv_write_t* const req, int const status) noexcept {
         Req* const r = static_cast<Req*>(req->data);
         r->pending = false;
-        r->self->status_ = r->self->canceled_ ? UV_ECANCELED : (status == UV_ECANCELED ? UVCO_EABORTED : status);
+        bool const byCancel = r->self->canceled_ ||
+                              (r->self->block_->closedByCancel() && r->token.stop_requested());
+        r->self->status_ =
+            byCancel ? UV_ECANCELED : (status == UV_ECANCELED ? UVCO_EABORTED : status);
         if (status < 0) r->self->block_->closeInternally(); // queued write may have emitted a prefix
         r->waiter.resume(); // libuv 回调里内联恢复
     }
 
     HandleRef<StreamBlock> block_;
-    ConstBuffer one_;
-    std::vector<ConstBuffer> many_;
+    union {
+        ConstBuffer one_;
+        BufVec many_;
+    };
     Req* req_ = nullptr;
     int status_ = 0;
     bool single_;
@@ -486,9 +535,12 @@ template <class Derived, class Req> class StreamReqAwaiter : public ReqAwaiter<D
 
     int start(uv_loop_t*) noexcept {
         if (block_->closing()) return UV_EBADF;
+        int const pre = static_cast<Derived&>(*this).precheck();
+        if (pre < 0) return pre;
         int const status = static_cast<Derived&>(*this).startOp(&this->req_);
         if (status == 0) {
             started_ = true;
+            static_cast<Derived&>(*this).onStarted();
             block_->beginOp();
         }
         return status;
@@ -497,15 +549,24 @@ template <class Derived, class Req> class StreamReqAwaiter : public ReqAwaiter<D
     Result<void> finish(int const status) noexcept {
         bool const began = std::exchange(started_, false);
         bool const requested = std::exchange(cancelRequested_, false);
-        if (began) block_->endOp(); // 最后访问控制块
-        // 请求发起后 libuv 的 ECANCELED 来自 close：除非它正是 stop_token 取消（connect）
-        // 引起的，否则报告为 Errc::aborted。（发起前的先停止规则仍是 ECANCELED。）
-        if (began && status == UV_ECANCELED && not requested) return fromStatus(UVCO_EABORTED);
+        bool const canceledClose =
+            began && (requested || (block_->closedByCancel() && this->stopRequested()));
+        if (began) {
+            static_cast<Derived&>(*this).onFinished();
+            block_->endOp(); // 最后访问控制块
+        }
+        // 请求发起后 libuv 的 ECANCELED 来自 close：除非它正是 stop_token 取消引起的，
+        // 否则报告为 Errc::aborted。（发起前的先停止规则仍是 ECANCELED。）
+        if (began && status == UV_ECANCELED && not canceledClose) return fromStatus(UVCO_EABORTED);
         return fromStatus(status);
     }
 
   protected:
     explicit StreamReqAwaiter(StreamBlock& block) noexcept : Base{block.loop()}, block_{&block} {}
+
+    int precheck() const noexcept { return 0; }
+    void onStarted() noexcept {}
+    void onFinished() noexcept {}
 
     static void onDone(Req* const req, int const status) noexcept { Base::complete(req, status); }
 
@@ -531,9 +592,16 @@ template <class Derived>
 class ConnectAwaiterBase : public StreamReqAwaiter<Derived, uv_connect_t> {
   public:
     ConnectAwaiterBase(ConnectAwaiterBase&&) = default;
+    int precheck() const noexcept {
+        if (this->block_->isListening()) return UV_EINVAL;
+        if (this->block_->isConnecting()) return UV_EALREADY;
+        return 0;
+    }
+    void onStarted() noexcept { this->block_->setConnecting(true); }
+    void onFinished() noexcept { this->block_->setConnecting(false); }
     void cancel() noexcept {
         this->cancelRequested_ = true;
-        this->block_->closeInternally();
+        this->block_->closeForCancel();
     }
 
   protected:

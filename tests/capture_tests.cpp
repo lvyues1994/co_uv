@@ -42,4 +42,12 @@ TEST_CASE("capture direct-tail caps preserve exact limit and zero-cap EOF") {
  }
  {uvco::Loop loop;uvco::CaptureOptions io;io.stdoutLimit=0;auto r=uvco::run(loop,uvco::capture(loop,command("echo",""),std::move(io)));CHECK(!r);CHECK(r.error()==static_cast<uvco::Errc>(UV_ENOBUFS));}
 }
+TEST_CASE("communicate ignores early child stdin close and still returns output and exit status") {
+ uvco::Loop loop;uvco::CaptureOptions io;io.input=std::string(512U*1024U,'z');
+ auto r1=uvco::run(loop,uvco::communicate(loop,command("exit","0"),io));
+ CHECK(r1);CHECK(r1->status.exitStatus==0);CHECK(r1->stdoutData.empty());
+ auto r2=uvco::run(loop,uvco::communicate(loop,command("echo","early-out"),std::move(io)));
+ CHECK(r2);CHECK(r2->status.exitStatus==0);CHECK(r2->stdoutData=="early-out\n");
+ loop.runUntilIdle();
+}
 UVCO_TEST_MAIN

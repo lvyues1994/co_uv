@@ -92,16 +92,17 @@ class UdpBlock final : public HandleBlock {
             recvSlot_.set(static_cast<Errc>(std::exchange(recvError_, 0)));
             return false;
         }
+        recvBuf_ = buf;
         if (not receiving_) {
             // 这里不可能在本套接字的 recv 回调里：recv 的完成总是推迟恢复。
             int const status = uv_udp_recv_start(&udp_, &UdpBlock::onAlloc, &UdpBlock::onRecv);
             if (status < 0) {
+                recvBuf_ = MutableBuffer{};
                 recvSlot_.set(static_cast<Errc>(status));
                 return false;
             }
             receiving_ = true;
         }
-        recvBuf_ = buf;
         recvSlot_.pend(waiter);
         opBegin();
         recvCancel_.arm(loop(), std::move(token), &UdpBlock::onRecvCancel, this);
@@ -145,7 +146,7 @@ class UdpBlock final : public HandleBlock {
 
     static void onAlloc(uv_handle_t* const handle, std::size_t, uv_buf_t* const buf) noexcept {
         UdpBlock& self = fromData<UdpBlock>(handle->data);
-        if (self.recvSlot_.pending()) {
+        if (self.recvBuf_.data != nullptr) {
             std::size_t const size =
                 self.recvBuf_.size < maxBufLen() ? self.recvBuf_.size : maxBufLen();
             buf->base = self.recvBuf_.data; // 直接读进等待者的缓冲区
@@ -179,6 +180,7 @@ class UdpBlock final : public HandleBlock {
     static void onRecvCancel(void* const context) noexcept {
         auto& self = *static_cast<UdpBlock*>(context);
         if (not self.recvSlot_.pending()) return;
+        self.recvBuf_ = MutableBuffer{};
         // 在 loop 的投递回调里，不在 recv 回调里：可以直接停止。先停止，再恢复——
         // 被恢复的协程可能立刻再次 recv()。
         if (self.receiving_) {
@@ -190,12 +192,16 @@ class UdpBlock final : public HandleBlock {
     }
 
     // 总是推迟恢复：既用于 recv 回调，也用于 close()（用户调用栈）。
+    // 同时排队一次下一轮的停止检查：例如 Linux 收到 ECONNREFUSED 或 Windows IOCP 单包完成时
+    // libuv 不会在同一轮再触发 UV_ENOBUFS；若被恢复的协程未继续 recv()，下一轮安全停收。
     void finishRecv(ssize_t const status) noexcept {
+        recvBuf_ = MutableBuffer{};
         Result<Datagram> result = status < 0
             ? Result<Datagram>{static_cast<Errc>(static_cast<int>(status))}
             : Result<Datagram>{Datagram{static_cast<std::size_t>(status), recvSender_, recvTruncated_}};
         auto const waiter = recvSlot_.complete(std::move(result));
         resumeLater(waiter);
+        if (not closing()) requestStop();
     }
 
     void requestStop() noexcept {
@@ -249,31 +255,35 @@ class UdpRecvAwaiter {
 // send：快路径 uv_udp_try_send 发出时不分配；否则按需分配 uv_udp_send_t。
 // 目标地址按值保存（sockaddr_in6 足以容纳 IPv4/IPv6），整个 awaiter 留在 co2 的内联槽里。
 class UdpSendAwaiter {
+    enum class InitError : unsigned char { none = 0, messageSize, invalidArgument };
+
   public:
     // to == nullptr：发往 connect() 的对端。
     UdpSendAwaiter(UdpBlock& block, ConstBuffer const data, SocketAddress const* const to) noexcept
         : block_{&block}, data_{data.data} {
         std::memset(&to_, 0, sizeof to_);
-        if (data.size > maxDatagram) {
-            status_ = UV_EMSGSIZE;
-            size_ = 0;
+        if (data.size != 0 && data.data == nullptr) {
+            initError_ = InitError::invalidArgument;
+        } else if (data.size > maxDatagram) {
+            initError_ = InitError::messageSize;
         } else {
-            size_ = static_cast<std::uint32_t>(data.size);
+            size_ = static_cast<std::uint16_t>(data.size);
         }
         if (to != nullptr) {
             if (to->isIpv4())
                 std::memcpy(&to_, to->raw(), sizeof(sockaddr_in));
             else if (to->isIpv6())
                 std::memcpy(&to_, to->raw(), sizeof(sockaddr_in6));
-            else if (status_ == 0)
-                status_ = UV_EINVAL;
+            else if (initError_ == InitError::none)
+                initError_ = InitError::invalidArgument;
             hasTo_ = true;
         }
     }
 
     UdpSendAwaiter(UdpSendAwaiter&& other) noexcept
-        : block_{other.block_}, data_{other.data_}, req_{nullptr}, to_(other.to_),
-          size_{other.size_}, status_{other.status_}, hasTo_{other.hasTo_} {
+        : block_{std::move(other.block_)}, data_{other.data_}, req_{nullptr}, to_(other.to_),
+          status_{other.status_}, size_{other.size_}, initError_{other.initError_},
+          hasTo_{other.hasTo_} {
         UVCO_CONTRACT_CHECK(other.req_ == nullptr && not other.started_);
     }
     UdpSendAwaiter(UdpSendAwaiter const&) = delete;
@@ -294,7 +304,10 @@ class UdpSendAwaiter {
             status_ = UV_ECANCELED;
             return false;
         }
-        if (status_ != 0) return false; // 构造时发现的参数错误
+        if (initError_ != InitError::none) {
+            status_ = initError_ == InitError::messageSize ? UV_EMSGSIZE : UV_EINVAL;
+            return false;
+        }
         if (block_->closing()) {
             status_ = UV_EBADF;
             return false;
@@ -364,8 +377,9 @@ class UdpSendAwaiter {
     char const* data_;
     Req* req_ = nullptr;
     sockaddr_in6 to_;
-    std::uint32_t size_ = 0;
     int status_ = 0;
+    std::uint16_t size_ = 0;
+    InitError initError_ = InitError::none;
     bool hasTo_ = false;
     bool started_ = false;
 };
@@ -392,14 +406,19 @@ class Udp : public detail::Handle<detail::UdpBlock> {
     // flags：UV_UDP_IPV6ONLY、UV_UDP_REUSEADDR 等。未绑定就 send/recv 时 libuv 自动绑定
     // 0.0.0.0:0。
     Result<void> bind(SocketAddress const& address, unsigned const flags = 0) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         return fromStatus(uv_udp_bind(raw(), address.raw(), flags));
     }
 
     // 固定对端：之后 send(data) 发往它，且只收它的数据报。
     Result<void> connect(SocketAddress const& peer) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         return fromStatus(uv_udp_connect(raw(), peer.raw()));
     }
-    Result<void> disconnect() noexcept { return fromStatus(uv_udp_connect(raw(), nullptr)); }
+    Result<void> disconnect() noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
+        return fromStatus(uv_udp_connect(raw(), nullptr));
+    }
 
     // 发往 to。数据必须保持有效直到 await 恢复；地址被复制。
     UVCO_NODISCARD detail::UdpSendAwaiter send(SocketAddress const& to,
@@ -417,19 +436,28 @@ class Udp : public detail::Handle<detail::UdpBlock> {
     }
 
     Result<void> setMembership(std::string const& group,std::string const& interfaceAddress,uv_membership membership) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         if (group.find('\0')!=std::string::npos || interfaceAddress.find('\0')!=std::string::npos)
             return Errc::invalid_argument;
         return fromStatus(uv_udp_set_membership(raw(),group.c_str(),interfaceAddress.empty()?nullptr:interfaceAddress.c_str(),membership));
     }
     Result<void> setSourceMembership(std::string const& group,std::string const& interfaceAddress,std::string const& source,uv_membership membership) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         if (group.find('\0')!=std::string::npos || interfaceAddress.find('\0')!=std::string::npos ||
             source.find('\0')!=std::string::npos)
             return Errc::invalid_argument;
         return fromStatus(uv_udp_set_source_membership(raw(),group.c_str(),interfaceAddress.empty()?nullptr:interfaceAddress.c_str(),source.c_str(),membership));
     }
-    Result<void> setMulticastLoop(bool enable) noexcept {return fromStatus(uv_udp_set_multicast_loop(raw(),enable?1:0));}
-    Result<void> setMulticastTtl(int ttl) noexcept {return fromStatus(uv_udp_set_multicast_ttl(raw(),ttl));}
+    Result<void> setMulticastLoop(bool enable) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
+        return fromStatus(uv_udp_set_multicast_loop(raw(),enable?1:0));
+    }
+    Result<void> setMulticastTtl(int ttl) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
+        return fromStatus(uv_udp_set_multicast_ttl(raw(),ttl));
+    }
     Result<void> setMulticastInterface(std::string const& interfaceAddress) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         if (interfaceAddress.find('\0')!=std::string::npos) return Errc::invalid_argument;
         return fromStatus(uv_udp_set_multicast_interface(raw(),interfaceAddress.empty()?nullptr:interfaceAddress.c_str()));
     }
@@ -437,26 +465,36 @@ class Udp : public detail::Handle<detail::UdpBlock> {
     std::size_t sendQueueCount() const noexcept {return uv_udp_get_send_queue_count(raw());}
 
     Result<void> setBroadcast(bool const enable) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         return fromStatus(uv_udp_set_broadcast(raw(), enable ? 1 : 0));
     }
-    Result<void> setTtl(int const ttl) noexcept { return fromStatus(uv_udp_set_ttl(raw(), ttl)); }
+    Result<void> setTtl(int const ttl) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
+        return fromStatus(uv_udp_set_ttl(raw(), ttl));
+    }
 
     Result<SocketAddress> localAddress() const noexcept {
-        sockaddr_storage storage;
+        if (block().closing()) return Errc::bad_descriptor;
+        sockaddr_storage storage{};
         int length = static_cast<int>(sizeof storage);
         int const status =
             uv_udp_getsockname(raw(), reinterpret_cast<sockaddr*>(&storage), &length);
         if (status < 0) return static_cast<Errc>(status);
-        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage));
+        if (length < 0) return Errc::invalid_argument;
+        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage),
+                                      static_cast<std::size_t>(length));
     }
 
     Result<SocketAddress> peerAddress() const noexcept {
-        sockaddr_storage storage;
+        if (block().closing()) return Errc::bad_descriptor;
+        sockaddr_storage storage{};
         int length = static_cast<int>(sizeof storage);
         int const status =
             uv_udp_getpeername(raw(), reinterpret_cast<sockaddr*>(&storage), &length);
         if (status < 0) return static_cast<Errc>(status);
-        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage));
+        if (length < 0) return Errc::invalid_argument;
+        return SocketAddress::fromRaw(reinterpret_cast<sockaddr const*>(&storage),
+                                      static_cast<std::size_t>(length));
     }
 
     // 底层 uv_udp_t（loop 线程上使用；不要 uv_close 它，也不要自行 recv_start/stop）。

@@ -57,7 +57,7 @@ template <class T> class Channel {
 
     struct SendNode : detail::WaitNode {
         struct Pending {
-            Channel& channel;
+            Channel* channel;
             T value;
         };
         using Failure = std::exception_ptr;
@@ -66,14 +66,18 @@ template <class T> class Channel {
             Failure failure;
         };
 
-        SendNode(Channel& channel, T&& value) : pending{channel, std::move(value)} {}
+        SendNode(Channel& channel, T&& value) : pending{&channel, std::move(value)} {}
         SendNode(SendNode&& other) noexcept(std::is_nothrow_move_constructible<T>::value)
             : detail::WaitNode{std::move(other)} {
             status = other.status;
             if (status == admissionExceptionStatus)
                 ::new (static_cast<void*>(&failure)) Failure(other.failure);
-            else
-                ::new (static_cast<void*>(&pending)) Pending(std::move(other.pending));
+            else {
+                UVCO_CONTRACT_CHECK(other.pending.channel != nullptr);
+                ::new (static_cast<void*>(&pending))
+                    Pending{std::exchange(other.pending.channel, nullptr),
+                            std::move(other.pending.value)};
+            }
         }
         ~SendNode() {
             if (status == admissionExceptionStatus)
@@ -141,8 +145,10 @@ template <class T> class Channel {
 
         template <class Promise> bool await_suspend(co2::coroutine_handle<Promise> const waiting) {
             if (node_.status == admissionExceptionStatus) return false;
-            Channel& channel = node_.pending.channel;
+            UVCO_CONTRACT_CHECK(node_.pending.channel != nullptr);
+            Channel& channel = *node_.pending.channel;
             channel.senders_.checkThread();
+            node_.status = 0;
             co2::stop_token token = ::uvco::detail::co2compat::stopTokenOf(waiting);
             if (token.stop_requested()) {
                 node_.status = UV_ECANCELED;
@@ -154,6 +160,7 @@ template <class T> class Channel {
             }
             if (channel.canSendNow()) {
                 channel.sendNow(std::move(node_.pending.value));
+                node_.pending.channel = nullptr;
                 node_.status = 0;
                 return false;
             }
@@ -166,7 +173,7 @@ template <class T> class Channel {
             if (node_.status == admissionExceptionStatus) {
                 std::rethrow_exception(node_.failure);
             }
-            return fromStatus(node_.status);
+            return fromStatus(std::exchange(node_.status, 0));
         }
 
       private:
@@ -182,9 +189,10 @@ template <class T> class Channel {
         template <class Promise> bool await_suspend(co2::coroutine_handle<Promise> const waiting) {
             Channel& channel = *channel_;
             channel.receivers_.checkThread();
+            node_.status = 0;
             co2::stop_token token = ::uvco::detail::co2compat::stopTokenOf(waiting);
             if (token.stop_requested()) {
-                resetResult(node_.result, Errc::canceled);
+                node_.status = UV_ECANCELED;
                 return false;
             }
             if (not channel.buffer_.empty() || not channel.senders_.empty()) {
@@ -192,7 +200,7 @@ template <class T> class Channel {
                 return false;
             }
             if (channel.closed_) {
-                resetResult(node_.result, Errc::eof);
+                node_.status = UV_EOF;
                 return false;
             }
             channel.receivers_.enqueue(node_, waiting, std::move(token));
@@ -201,8 +209,9 @@ template <class T> class Channel {
 
         Result<T> await_resume() {
             node_.finish();
-            // 取消 / close 唤醒只设置 status；值由 sendNow 直接写进 result。
-            if (node_.status < 0) return Result<T>{static_cast<Errc>(node_.status)};
+            // 取消 / close 唤醒只设置 status；值由 sendNow / recvNow 直接写进 result。
+            int const status = std::exchange(node_.status, 0);
+            if (status < 0) return Result<T>{static_cast<Errc>(status)};
             return std::move(node_.result);
         }
 
@@ -248,6 +257,7 @@ template <class T> class Channel {
             try {
                 // deque 在尾部插入有强保证：移动构造抛异常时容器不变。
                 buffer_.push_back(std::move(sender.pending.value));
+                sender.pending.channel = nullptr;
                 senders_.wakeFront(0);
             } catch (...) {
                 senders_.pop();
@@ -263,6 +273,7 @@ template <class T> class Channel {
             // 会合（或缓冲恰好被取空）：直接从队首发送者取值。
             auto& sender = static_cast<SendNode&>(*senders_.front());
             resetResult(out, std::move(sender.pending.value));
+            sender.pending.channel = nullptr;
             senders_.wakeFront(0);
             admitQueuedSenders();
             return;

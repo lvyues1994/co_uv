@@ -1576,6 +1576,49 @@ TEST_CASE("Channel: a throw on the return-move of Result still leaves message 2"
     uvco::run(loop, channelFourthMoveAtReturn(loop));
 }
 
+auto awaitRecvRef(uvco::Channel<int>::RecvAwaiter& rx)
+    CO2_BEG(co2::Task<uvco::Result<int>>, (rx), uvco::Result<int> r{Errc::canceled};) {
+    CO2_AWAIT_SET(r, rx);
+    CO2_RETURN(std::move(r));
+}
+CO2_END
+
+auto awaitSendRef(uvco::Channel<int>::SendAwaiter& tx)
+    CO2_BEG(co2::Task<uvco::Result<void>>, (tx), uvco::Result<void> r;) {
+    CO2_AWAIT_SET(r, tx);
+    CO2_RETURN(r);
+}
+CO2_END
+
+auto reuseLvalueChannelAwaiters(uvco::Loop& loop)
+    CO2_BEG(co2::Task<>, (loop), uvco::Channel<int> ch{loop, 1};
+            uvco::Channel<int>::RecvAwaiter rx{ch.recv()};
+            uvco::Channel<int>::SendAwaiter tx{ch.send(88)};
+            uvco::Result<int> got{Errc::canceled};
+            uvco::Result<void> sent;) {
+    CO2_AWAIT_SET(got, uvco::timeout(loop, 3ms, awaitRecvRef(rx)));
+    CHECK(not got && got.error() == Errc::timed_out);
+    CHECK(ch.trySend(77));
+    CO2_AWAIT_SET(got, rx);
+    CHECK(got && *got == 77);
+    CHECK(ch.size() == 0U);
+
+    CHECK(ch.trySend(11)); // Fill capacity=1 so tx suspends and gets cancelled by timeout.
+    CO2_AWAIT_SET(sent, uvco::timeout(loop, 3ms, awaitSendRef(tx)));
+    CHECK(not sent && sent.error() == Errc::timed_out);
+    got = ch.tryRecv();
+    CHECK(got && *got == 11);
+    CO2_AWAIT_SET(sent, tx);
+    CHECK(sent);
+    got = ch.tryRecv();
+    CHECK(got && *got == 88);
+}
+CO2_END
+
+TEST_CASE("Channel: lvalue RecvAwaiter and SendAwaiter recover cleanly after cancellation") {
+    uvco::Loop loop;
+    uvco::run(loop, reuseLvalueChannelAwaiters(loop));
+}
 
 } // namespace
 

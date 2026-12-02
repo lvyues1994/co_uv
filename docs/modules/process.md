@@ -17,7 +17,7 @@
 | `kill(signal)` | 向该子进程发信号。已退出为 `ESRCH`。必须在 `close()` 之前调用；`close()` 已经把控制块移走，之后再调用 `p.kill()` 是契约违规，会终止调用进程。文档此前写的“正在关闭为 `aborted`”只适用于仍持有控制块的关闭过程，不适用于 `close()` 之后的原 `Process` 对象。 |
 | `signalGroup(signal)` | POSIX 且 `privateGroup`（或 spawn 时 detached 导致的私有组）时，向进程组发信号。不是严格 containment。Windows 为 `ENOTSUP`。leader 已退出/回收后拒绝旧 PGID。缺少 `WNOWAIT` 时可能 `ENOTSUP`。 |
 | `detach()` | 停止监视并把 OS 回收责任交给调用者，返回 pid。 |
-| `communicate(loop, options, io = {})` | `Task<Result<CaptureResult>>`。同时写 stdin、读 stdout/stderr、等退出。 |
+| `communicate(loop, options, io = {})` / `capture(...)` | `Task<Result<CaptureResult>>`。同时写 stdin、读 stdout/stderr、等退出；`capture` 为等价别名。未取消时若子进程提前关闭 stdin（`EPIPE` / `ECONNRESET`），忽略剩余输入写入并继续收集输出与退出码。 |
 | `CaptureOptions` | `input` 按值；`stdoutLimit`/`stderrLimit` 默认各 1MiB；`cancel` 默认 `stopWaiting`；`killSignal` 默认 SIGTERM。 |
 | `CaptureCancel::{stopWaiting, killChild, killGroup}` | 取消时的行为。 |
 | `CaptureResult` | `status` / `stdoutData` / `stderrData`。 |

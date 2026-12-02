@@ -14,12 +14,12 @@
 | --- | --- |
 | `getaddrinfo(loop, host, service = {}, hints = {})` | `Result<vector<SocketAddress>>`，系统顺序。字符串按值持有；hints 只复制四个输入标量。 |
 | `getnameinfo(loop, address, flags = 0)` | `Result<NameInfo>`（host / service）。 |
-| `DnsCacheOptions` | `enabled=false`（默认关闭）、容量、TTL、是否缓存失败等以头文件为准；无负缓存，TTL 非权威。 |
+| `DnsCacheOptions` | `enabled=false`（默认关闭）、`maxEntries`、`maxAge`（本地缓存存活时长）；无负缓存，不解析 DNS 报文权威 TTL。 |
 | `DnsResolver()` / `DnsResolver(loop, options = {}, query = {}, clock = {})` / `create(...)` | 默认构造是空句柄（`isOpen()` 为 false，可作帧局部变量）。`query` 可注入解析函数（测试用）。空对象上 `resolve()` 为 `bad_descriptor`，`invalidate()` 无效果，`cacheSize()` 为 0。移动赋值释放原先的 resolver，并中止未完成的查询。 |
 | `resolver.resolve(host, service = {}, hints = {})` | 与 getaddrinfo 同类结果；缓存命中时不发请求。 |
 | `invalidate()` / `cacheSize()` / `close()` | 清缓存、查询、关闭。 |
 | `ConnectOptions` | 含可选 `addressPolicy`：在各族系统顺序内排序，协调器只做族间交错，不是完整 RFC 6724。 |
-| `connect(loop, resolver, host, port, options = {})` | `Task<Result<Tcp>>`。空的 `DnsResolver` 返回 `bad_descriptor`。 |
+| `connect(loop, resolver, host, port, options = {})` | `Task<Result<Tcp>>`。空 `host`、内嵌空字符或端口 0 返回 `invalid_argument`；空的 `DnsResolver` 返回 `bad_descriptor`。 |
 
 ## 语义
 

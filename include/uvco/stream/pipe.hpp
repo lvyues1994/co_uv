@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cerrno>
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -7,7 +8,9 @@
 #include <utility>
 
 #include "uvco/detail/libuv.hpp"
-#if UV_VERSION_HEX < 0x012E00 && !defined(_WIN32)
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <sys/un.h>
 #endif
 
@@ -75,9 +78,10 @@ constexpr unsigned pipePathFlags = UV_PIPE_NO_TRUNCATE;
 #endif
 
 inline int pipePathStatus(std::string const& path) noexcept {
-    if (path.find('\0') != std::string::npos) return UV_EINVAL;
-#if UV_VERSION_HEX < 0x012E00 && !defined(_WIN32)
-    // Legacy libuv reserves the last byte for the terminating NUL.
+    if (path.empty() || path.find('\0') != std::string::npos) return UV_EINVAL;
+#ifndef _WIN32
+    // Always reserve the terminating NUL: libuv's getsockname/getpeername calls
+    // strlen on stack sockaddr_un::sun_path even when bound via uv_pipe_bind2.
     if (path.size() >= sizeof(sockaddr_un::sun_path)) return UV_EINVAL;
 #endif
     return 0;
@@ -124,7 +128,7 @@ inline Result<std::string> pipeName(uv_pipe_t const* const pipe, PipeNameFn cons
 
 } // namespace detail
 
-namespace detail { struct TestAccess; }
+namespace detail { struct TestAccess; struct CaptureState; }
 
 class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
     using Base = detail::StreamHandle<detail::PipeBlock, Pipe>;
@@ -139,12 +143,39 @@ class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
     static Result<Pipe> open(Loop& loop, uv_file fd) {
         auto stream = create(loop);
         if (not stream) return stream.error();
+        if (fd < 0) return Errc::bad_descriptor;
+#ifdef _WIN32
+        // libuv duplicates OS HANDLEs for CRT slots 0..2 instead of consuming
+        // them. Promote to a slot > 2 so Pipe owns the duplicate and close(fd)
+        // transfers ownership cleanly on success without touching fd on failure.
+        if (fd <= 2) {
+            int low[3];
+            int lowCount = 0;
+            int copy = -1;
+            for (;;) {
+                copy = _dup(fd);
+                if (copy < 0 || copy > 2) break;
+                low[lowCount++] = copy;
+            }
+            int const savedErrno = errno;
+            while (lowCount != 0) static_cast<void>(_close(low[--lowCount]));
+            if (copy < 0) return static_cast<Errc>(uv_translate_sys_error(savedErrno));
+            int const status = uv_pipe_open(stream->raw(), copy);
+            if (status < 0) {
+                static_cast<void>(_close(copy));
+                return static_cast<Errc>(status);
+            }
+            static_cast<void>(_close(fd));
+            return stream;
+        }
+#endif
         int const status = uv_pipe_open(stream->raw(), fd);
         if (status < 0) return static_cast<Errc>(status);
         return stream;
     }
 
     Result<void> bind(std::string const& path) noexcept {
+        if (block().closing()) return Errc::bad_descriptor;
         int const pathStatus = detail::pipePathStatus(path);
         if (pathStatus < 0) return fromStatus(pathStatus);
 #if UV_VERSION_HEX >= 0x012E00
@@ -158,13 +189,20 @@ class Pipe : public detail::StreamHandle<detail::PipeBlock, Pipe> {
         return detail::PipeConnectAwaiter{block(), std::move(path)};
     }
 
-    Result<std::string> localName() const { return detail::pipeName(raw(), &uv_pipe_getsockname); }
-    Result<std::string> peerName() const { return detail::pipeName(raw(), &uv_pipe_getpeername); }
+    Result<std::string> localName() const {
+        if (block().closing()) return Errc::bad_descriptor;
+        return detail::pipeName(raw(), &uv_pipe_getsockname);
+    }
+    Result<std::string> peerName() const {
+        if (block().closing()) return Errc::bad_descriptor;
+        return detail::pipeName(raw(), &uv_pipe_getpeername);
+    }
 
     uv_pipe_t* raw() const noexcept { return block().pipe(); }
 
   private:
     friend struct detail::TestAccess;
+    friend struct detail::CaptureState;
     // Internal fallible factory. Not part of the public API; Pipe::open is the
     // public path. Tests reach it through detail::TestAccess (test_access.hpp).
     static Result<Pipe> create(Loop& loop) {
