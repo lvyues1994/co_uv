@@ -314,12 +314,17 @@ inline Result<Process> spawn(Loop& loop, ProcessOptions options) {
         if (status < 0) {
             if (b->handle.type != UV_PROCESS) {
                 b->discardUninitialized();
-            } else if (b->handle.pid > 0 && not b->exited()) {
+            } else if (uv_is_active(reinterpret_cast<uv_handle_t const*>(&b->handle)) != 0) {
+                // Only active handles are queued in loop->process_handles (or Win32 wait pool)
+                // with an unreaped child. libuv 1.40-1.43 sets handle.pid even after waitpid()
+                // has already reaped an exec-failed child while leaving the handle inactive.
+                if (not b->exited()) {
 #ifdef SIGKILL
-                static_cast<void>(uv_process_kill(&b->handle, SIGKILL));
+                    static_cast<void>(uv_process_kill(&b->handle, SIGKILL));
 #else
-                static_cast<void>(uv_process_kill(&b->handle, SIGTERM));
+                    static_cast<void>(uv_process_kill(&b->handle, SIGTERM));
 #endif
+                }
                 b->abandon();
             } else {
                 b->closeInternally();

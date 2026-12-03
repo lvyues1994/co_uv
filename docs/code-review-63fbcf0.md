@@ -1,5 +1,38 @@
 # co_uv 代码审查报告
 
+## 对抗性复审 · `dbc2f4e` 与进程修复工作树
+
+审查基线为 `1ef9b1b`。范围包含 `dbc2f4e` 及随后对 `process.hpp`、`tests/CMakeLists.txt`、`process_group_fault_tests.cpp` 的未提交修改，共 58 个文件。三个 agent 分别审查核心与同步、进程与文件系统、KCP，主审补查流、地址和构建系统，并交叉复核线程、平台和异常路径。
+
+### P1
+
+1. **取消 Windows 控制台行读后，后台线程仍可能写入调用方的缓冲区。** 本轮将读缓冲提前交给 `uv_read_start`。在 libuv 1.48 的 Windows TTY 正常行模式下，原生工作线程持有这个地址。取消时 `uv_read_stop` 可以在工作线程写完前返回，uvco 随即以 `canceled` 恢复调用方，后者此时就能释放或复用缓冲区。输出锁由工作线程在写完后释放，取消方并不等待它。建议在 Windows TTY 控制块中持有原生读缓冲，成功时再交付给当前等待者。仅等待 `read_cb` 会遗漏 libuv 抑制的已取消回调。[缓冲交付](../include/uvco/stream/stream.hpp#L101) · [取消恢复](../include/uvco/stream/stream.hpp#L237) · [libuv 工作线程](https://github.com/libuv/libuv/blob/v1.48.0/src/win/tty.c#L523-L541) · [取消实现](https://github.com/libuv/libuv/blob/v1.48.0/src/win/tty.c#L1082-L1125) · [回调条件](https://github.com/libuv/libuv/blob/v1.48.0/src/win/tty.c#L971-L979)
+
+2. **跨线程组合器可能在工作线程销毁已完成分支持有的 loop 资源。** 一个分支按值接收 `timer.tick()`，在 loop 上以左值等待并完成。组合器取走结果后仍保留该 Task 帧。如果另一分支最后在工作线程完成，临时组合器会在那里析构，释放前一分支参数中的 `HandleRef`，触发本轮新增的线程检查。父协程在下一句切回 loop 已经太晚。用析构线程标记实测确认了释放时机与线程。建议在各分支收集结果后、递减剩余分支数前释放对应 Task。[结果收集](../include/uvco/sync/when_any.hpp#L307) · [whenAllResults](../include/uvco/sync/when_all_results.hpp#L98) · [线程检查](../include/uvco/core/handle.hpp#L138) · [项目已有的跨线程用法](../tests/sync_tests.cpp#L946)
+
+3. **历史遗留 · Channel 接收移动抛异常后，重试会交付已被改写的值。** 实测容量 1 的通道成功发送 `7`，首次接收在移动构造中改写源并抛出，重试得到 `-1`。容量 0 的会合通道发送 `9` 时也得到 `-1`，发送方还报告成功。异常发生在从队首首次构造接收结果时。已有的异常测试覆盖的是将等待者补入缓冲。建议明确消费失败项，会合时让该发送者得到失败，避免下一位接收者拿到损坏的载荷。[会合路径](../include/uvco/sync/channel.hpp#L275) · [缓冲路径](../include/uvco/sync/channel.hpp#L281) · [补位测试](../tests/sync_tests.cpp#L1455)
+
+### P2
+
+| 问题 | 触发条件、影响与修正方向 |
+| --- | --- |
+| Windows 的 `spawn` 接受连接失败后留下的 Pipe | 命名管道连接失败后，libuv 1.48 可以同时保留连接标志和无效原生句柄。`uv_fileno` 返回 `UV_EBADF` 会通过新增校验，随后启用断言的 libuv 在 `UV_CREATE_PIPE` 路径中止。应单独记录 Pipe 是否已用于连接，并覆盖失败后复用为 stdio 的情形。[校验](../include/uvco/process/process.hpp#L282) · [libuv 设置连接状态](https://github.com/libuv/libuv/blob/v1.48.0/src/win/pipe.c#L929) · [stdio 断言](https://github.com/libuv/libuv/blob/v1.48.0/src/win/process-stdio.c#L239-L241) |
+| macOS/BSD 的长度版 `SocketAddress::fromRaw` 会读取长度以外的字节 | 这些平台的首字节为 `sa_len`，第二字节才是单字节的 `sa_family`。长度为 1 会通过新检查，随后访问第二字节。项目内部的 TCP/UDP 查询传入完整存储，问题影响直接调用公开重载的短缓冲。读取前应检查 `offsetof(sockaddr, sa_family) + sizeof(raw->sa_family)`。[长度检查](../include/uvco/stream/address.hpp#L70) · [BSD ABI 定义](https://github.com/rust-lang/libc/blob/0.2.152/src/unix/bsd/mod.rs#L5-L15) |
+| 源依赖的合法 CMake 编译选项会被误报为 co2 不兼容 | 对同一份 co2 添加 `SHELL:-Wno-unused-parameter`，父工程在基线配置成功，当前探测把含 `SHELL:` 的原文交给 Clang，报找不到文件。这一例无需生成器表达式。应让 CMake 按目标编译选项的语义处理分组和参数边界。[选项拼接](../cmake/uvcoDependencies.cmake#L113) |
+| 父任务预取消时，具名组合器仍持有全部未启动分支 | 元组和范围形式的 `whenAny`、`whenAllResults` 都先将操作标记为已消费，再直接返回 `canceled`。弱引用实测在具名对象析构时才失效；普通临时对象很快析构，会遮住这段额外的资源占用。建议在预取消返回前释放分支，使捕获的 fd 或保活令牌及时归还。[共同状态](../include/uvco/sync/when_any.hpp#L362) · [whenAny](../include/uvco/sync/when_any.hpp#L461) · [whenAllResults](../include/uvco/sync/when_all_results.hpp#L159) |
+| Windows 的 `Pipe::open` 对标准描述符复制失败的处理有误 | 传入已关闭的 0、1、2 时，新增的裸 `_dup` 可能触发 CRT 默认无效参数处理器并终止进程。即使正常返回，描述符表耗尽给出的 CRT `EMFILE` 也被当作 Win32 错误码翻译为 `UV_UNKNOWN`。应保护描述符复制并显式转换 CRT 错误。[复制与翻译](../include/uvco/stream/pipe.hpp#L156) · [微软 CRT 说明](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/dup-dup2?view=msvc-170) · [libuv 转换表](https://github.com/libuv/libuv/blob/v1.48.0/src/win/error.c#L66-L171) |
+| `fs::CloseOp` 移除了消费者已能使用的 `args().fd` | 先在协程帧构造 `CloseOp{loop}`，再写 `op.args().fd`，是基线中 `readFile` 自身采用的写法。同一 C++14 消费者在基线编译通过，当前因成员不存在而失败。可保留兼容入口。若决定移除，应记录迁移到 `op.adopt(fd)` 的方式及所有权条件。[新接口](../include/uvco/fs/fs.hpp#L323) · [帧局部操作的用法](../include/uvco/fs/fs.hpp#L43) |
+
+### P3 · KCP 测试与文档
+
+- **包池容量测试命中了已有的 MTU 上限。** 用例设 `mtu = 65535`，超过允许的 65507，会在检查新增的 256 MiB 预算前返回 `EINVAL`。改用合法 MTU 并保持超预算的槽位数，才能覆盖目标条件。[测试](../tests/kcp_runtime_tests.cpp#L607) · [条件顺序](../include/uvco/kcp/runtime.hpp#L1298)
+- **候选 FIFO 测试未覆盖槽位复用。** 从空池依次加入 101、102、103 再全部取出，旧的按下标扫描实现也会通过。先取走 101，再加入 104，断言下一项为 102，才能区分到达顺序与槽位顺序。[测试](../tests/kcp_accept_tests.cpp#L248)
+- **背压文档写了不存在的 `congestionLimit`。** 实际选项为 `congestionDurationMs` 与 `congestionDropLimit`，同一轮持续拥塞需同时达到两个阈值才会触发失败。[模块文档](modules/kcp.md#L37) · [公开选项](../include/uvco/kcp/runtime.hpp#L49) · [触发条件](../include/uvco/kcp/detail/pressure.hpp#L31)
+
+**已核实的进程修复。** 未提交的 `spawn` 错误处理改为检查 `uv_is_active`。即使旧版 libuv 的非活跃句柄仍留有正 PID，也只关闭句柄。对已启动子进程的错误返回则执行终止并回收。两种状态的 Linux 故障注入用例均通过。[清理分支](../include/uvco/process/process.hpp#L317) · [回归测试](../tests/process_group_fault_tests.cpp#L51)
+
+**验证范围。** Linux、Clang 18.1.3、Debug、libuv 1.48.0、co2 `c997a5d`，启用 KCP、示例和安装消费测试。在独立网络与 PID 命名空间中运行，87/87 个 CTest 目标通过，包含未提交的进程故障注入用例。Windows 和 macOS/BSD 结论按对应平台实现与 ABI 静态核对，未在这些平台实机运行。
+
 ## 本轮修复（基于 `abb6a17`）
 
 | 审查项 | 结果 |
