@@ -212,7 +212,7 @@ Timer、Signal、Idle/Prepare/Check、FsEvent、FsPoll 共用同一套内核，�
 | 语言 | C++14；已测 g++ 13、clang++ 18 |
 | CMake | ≥ 3.14（presets 需 ≥ 3.21） |
 | libuv | ≥ 1.40：`find_package` → pkg-config → FetchContent `v1.48.0` |
-| co2 | `find_package(co2 CONFIG)`（无版本号）或 FetchContent，锁定 `c997a5dca0a4f4379c0e27c974fb2a84223b1979`，并通过 `cmake/co2_capability.cpp` |
+| co2 | `find_package(co2 CONFIG)`（无版本号）或 FetchContent，锁定 `cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040`，并通过 `cmake/co2_capability.cpp` |
 | 默认目标 | `uvco::uvco`（INTERFACE） |
 | `UVCO_ENABLE_KCP` | 默认 OFF；开启后提供静态库 `uvco::kcp`（vendor ikcp 原样嵌入，C 适配 TU 把 `IOFFSETOF` 换成 `offsetof`） |
 | `UVCO_BUILD_TESTS` | 顶层工程默认 ON，包含测试与使用手册示例 |

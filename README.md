@@ -19,7 +19,7 @@ Signal/phase hooks、Process/capture、DNS resolver/cache、Happy Eyeballs 核�
 - C++14 编译器（已测试 g++ 13、clang++ 18）
 - CMake ≥ 3.14（使用 CMakePresets.json 需 ≥ 3.21）
 - libuv ≥ 1.40：优先 `find_package(libuv)`，其次 pkg-config，最后 FetchContent（v1.48.0）
-- co2：优先 `find_package(co2 CONFIG)`，否则 FetchContent（固定提交 `c997a5dca0a4f4379c0e27c974fb2a84223b1979`，见 `UVCO_CO2_GIT_TAG`）。`find_package(co2)` 必须通过 `cmake/co2_capability.cpp`（就地左值等待、`TaskAccess::stateOf`、`join()` / `syncWait` 返回 `co2::optional`、`scheduleOn` 作为取消点；要求 cb51fc2 或更新）
+- co2：优先 `find_package(co2 CONFIG)`，否则 FetchContent（固定提交 `cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040`，见 `UVCO_CO2_GIT_TAG`）。`find_package(co2)` 必须通过 `cmake/co2_capability.cpp`（就地左值等待、`TaskAccess::stateOf`、`join()` / `syncWait` 返回 `co2::optional`、`scheduleOn` 作为取消点；要求 cb51fc2 或更新）
 
 ## 构建与测试
 

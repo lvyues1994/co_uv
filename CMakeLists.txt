@@ -20,7 +20,7 @@ include(cmake/uvcoDependencies.cmake)
 set(UVCO_CO2_GIT_REPOSITORY "https://github.com/lvyues1994/coro.git"
     CACHE STRING "co2 git repository used when find_package(co2) fails")
 # 固定到已验证的提交，保证 FetchContent 回退可复现。
-set(UVCO_CO2_GIT_TAG "c997a5dca0a4f4379c0e27c974fb2a84223b1979"
+set(UVCO_CO2_GIT_TAG "cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040"
     CACHE STRING "co2 git tag/commit used when find_package(co2) fails")
 set(UVCO_LIBUV_GIT_TAG "v1.48.0"
     CACHE STRING "libuv git tag used when no system libuv is found")

@@ -7,7 +7,7 @@
 - C++14 编译器（已测试 g++ 13、clang++ 18）
 - CMake ≥ 3.14（使用 `CMakePresets.json` 需 ≥ 3.21）
 - libuv ≥ 1.40
-- co2：`find_package(co2 CONFIG)` 或 FetchContent。预览包不接受数字版本号，因此查找时不带版本；但必须通过 `cmake/co2_capability.cpp`（就地左值等待、`stateOf`、`join()` / `syncWait` 的 `optional`、`scheduleOn` 取消点）。这要求 co2 **`cb51fc2` 或更新**。FetchContent 锁定提交为 `c997a5dca0a4f4379c0e27c974fb2a84223b1979`（`UVCO_CO2_GIT_TAG`）
+- co2：`find_package(co2 CONFIG)` 或 FetchContent。预览包不接受数字版本号，因此查找时不带版本；但必须通过 `cmake/co2_capability.cpp`（就地左值等待、`stateOf`、`join()` / `syncWait` 的 `optional`、`scheduleOn` 取消点）。这要求 co2 **`cb51fc2` 或更新**。FetchContent 锁定提交为 `cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040`（`UVCO_CO2_GIT_TAG`）
 
 ## 2. 构建
 
