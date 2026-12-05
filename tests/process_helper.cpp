@@ -18,7 +18,17 @@ int main(int argc,char** argv) {
  if(mode=="envcwd") {
   char cwd[4096];std::size_t n=sizeof cwd;
   if(uv_cwd(cwd,&n)<0)return 3;
-  char const* env=std::getenv("UVCO_TEST");std::cout<<(env?env:"")<<':'<<cwd;return 0;
+  std::string value(128, '\0');
+  std::size_t size = value.size();
+  int status = uv_os_getenv("UVCO_TEST", &value[0], &size);
+  if (status == UV_ENOBUFS) {
+   value.resize(size);
+   status = uv_os_getenv("UVCO_TEST", &value[0], &size);
+  }
+  if (status != 0 && status != UV_ENOENT) return 3;
+  if (status == 0) std::cout << value.c_str();
+  std::cout << ':' << cwd;
+  return 0;
  }
  return 2;
 }
