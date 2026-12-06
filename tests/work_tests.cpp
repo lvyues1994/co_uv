@@ -1,17 +1,24 @@
 #include <atomic>
+#include <cstdlib>
 #include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <co2/co2.hpp>
 #include "test.hpp"
 #include "uvco/uvco.hpp"
 namespace {
-template<class Fn> auto invoke(uvco::Loop& loop,Fn fn)
- CO2_BEG(co2::Task<uvco::Result<typename std::decay<decltype(fn())>::type>>, (loop,fn),
- uvco::Result<typename std::decay<decltype(fn())>::type> r;) {
- CO2_AWAIT_SET(r,uvco::queueWork(loop,std::move(fn)));CO2_RETURN(std::move(r));
+template<class Fn>
+using InvokeResult = uvco::Result<std::decay_t<decltype(std::declval<Fn&>()())>>;
+
+template<class Fn>
+auto invoke(uvco::Loop& loop, Fn fn)
+ CO2_BEG(co2::Task<InvokeResult<Fn>>, (loop, fn), InvokeResult<Fn> r;) {
+ CO2_AWAIT_SET(r, uvco::queueWork(loop, std::move(fn)));
+ CO2_RETURN(std::move(r));
 } CO2_END
 struct Poll {
  std::promise<void>* started;std::atomic<bool>* done;
@@ -133,4 +140,12 @@ TEST_CASE("Work reuse with pre-cancel after a thrown body returns canceled") {
     CHECK(n == 1);
 }
 
-int main(){uv_os_setenv("UV_THREADPOOL_SIZE","1");return uvco_test::runAll();}
+int main() {
+    // libuv reads the pool size with the C runtime's getenv on first use.
+#ifdef _WIN32
+    if (_putenv_s("UV_THREADPOOL_SIZE", "1") != 0) return EXIT_FAILURE;
+#else
+    if (uv_os_setenv("UV_THREADPOOL_SIZE", "1") != 0) return EXIT_FAILURE;
+#endif
+    return uvco_test::runAll();
+}

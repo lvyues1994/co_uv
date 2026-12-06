@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 
+if(POLICY CMP0092)
+    cmake_policy(SET CMP0092 NEW) # Let targets select their MSVC warning level.
+endif()
 project(uvco VERSION 0.1.0 LANGUAGES CXX)
 
 include(FetchContent)
@@ -75,9 +78,23 @@ if(NOT UVCO_LIBUV_TARGET)
     message(STATUS "uvco: fetching libuv (${UVCO_LIBUV_GIT_TAG})")
     set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+    set(_uvco_libuv_patch)
+    if(WIN32 AND UVCO_LIBUV_GIT_TAG STREQUAL "v1.48.0" AND NOT FETCHCONTENT_SOURCE_DIR_LIBUV)
+        find_package(Git REQUIRED)
+        set(_uvco_patch_file "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libuv/v1.48.0-windows.patch")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_uvco_patch_file}")
+        file(SHA256 "${_uvco_patch_file}" _uvco_patch_hash)
+        string(SUBSTRING "${_uvco_patch_hash}" 0 12 _uvco_patch_hash)
+        # Keep the upstream checkout for other tags and other patch revisions pristine.
+        set(_uvco_patched_libuv_dir "${FETCHCONTENT_BASE_DIR}/libuv-windows-${_uvco_patch_hash}-src")
+        set(_uvco_libuv_patch SOURCE_DIR "${_uvco_patched_libuv_dir}" PATCH_COMMAND
+            "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libuv/apply-windows-patch.cmake")
+    endif()
     FetchContent_Declare(libuv
         GIT_REPOSITORY https://github.com/libuv/libuv.git
-        GIT_TAG ${UVCO_LIBUV_GIT_TAG})
+        GIT_TAG ${UVCO_LIBUV_GIT_TAG}
+        ${_uvco_libuv_patch})
     FetchContent_MakeAvailable(libuv)
     set_property(DIRECTORY "${libuv_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
     set(UVCO_LIBUV_TARGET uv_a)

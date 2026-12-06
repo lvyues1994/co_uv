@@ -21,6 +21,9 @@ set(uvco_test_names work_allocation_tests process_group_tests connect_host_tests
 if(UNIX)
     list(APPEND uvco_test_names stream_tests req_awaiter_tests fd_adoption_tests)
 endif()
+if(_uvco_patched_libuv_dir AND libuv_SOURCE_DIR STREQUAL _uvco_patched_libuv_dir)
+    list(APPEND uvco_test_names libuv_windows_tests)
+endif()
 # FIFO, /proc/self/fd and waitpid lifecycle tests are Linux-specific.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND uvco_test_names fs_tests process_tests)

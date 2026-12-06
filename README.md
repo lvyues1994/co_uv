@@ -18,7 +18,7 @@ Signal/phase hooks、Process/capture、DNS resolver/cache、Happy Eyeballs 核�
 
 - C++14 编译器（已测试 g++ 13、clang++ 18）
 - CMake ≥ 3.14（使用 CMakePresets.json 需 ≥ 3.21）
-- libuv ≥ 1.40：优先 `find_package(libuv)`，其次 pkg-config，最后 FetchContent（v1.48.0）
+- libuv ≥ 1.40：优先 `find_package(libuv)`，其次 pkg-config，最后 FetchContent（v1.48.0）。Windows 默认下载的 v1.48.0 会应用[源码补丁](third_party/libuv/v1.48.0-windows.patch)。通过 `FETCHCONTENT_SOURCE_DIR_LIBUV` 提供本地源码时，调用方管理该源码及其补丁。
 - co2：优先 `find_package(co2 CONFIG)`，否则 FetchContent（固定提交 `cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040`，见 `UVCO_CO2_GIT_TAG`）。`find_package(co2)` 必须通过 `cmake/co2_capability.cpp`（就地左值等待、`TaskAccess::stateOf`、`join()` / `syncWait` 返回 `co2::optional`、`scheduleOn` 作为取消点；要求 cb51fc2 或更新）
 
 ## 构建与测试

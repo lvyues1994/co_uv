@@ -194,15 +194,16 @@ jobs:
         with:
           path: |
             build/ci/_deps/co2-src
-            build/ci/_deps/libuv-src
-          key: ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+            build/ci/_deps/libuv-windows-*-src
+          key: ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'third_party/libuv/**') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**') }}-
+            ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'third_party/libuv/**') }}-
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Configure fetched static libuv and co2
         run: |
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Debug `
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON `
             -DCMAKE_DISABLE_FIND_PACKAGE_co2=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_libuv=TRUE `
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE -DLIBUV_BUILD_SHARED=OFF `
             -DUVCO_BUILD_TESTS=ON -DUVCO_ENABLE_INSTALL=ON `
@@ -210,8 +211,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build
         run: |
-          cmake --build build/ci --parallel 2 2>&1 | Tee-Object build/logs/build.log
+          cmake --build build/ci --parallel 2 -- -k 0 2>&1 | Tee-Object build/logs/build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Select-String -Quiet -Path build/logs/build.log -Pattern '\bwarning [A-Z]+[0-9]+\b') {
+            throw 'MSVC emitted a build warning. See build/logs/build.log.'
+          }
       - name: Stage dependencies for installed consumers
         run: |
           cmake --install build/ci/_deps/co2-build --prefix "$($PWD.Path)/build/deps" 2>&1 | Tee-Object build/logs/co2-install.log
