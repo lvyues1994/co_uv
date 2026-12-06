@@ -28,6 +28,19 @@ set(UVCO_CO2_GIT_TAG "cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040"
 set(UVCO_LIBUV_GIT_TAG "v1.48.0"
     CACHE STRING "libuv git tag used when no system libuv is found")
 
+function(uvco_windows_patch dependency filename)
+    find_package(Git REQUIRED)
+    set(patch "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${dependency}/${filename}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch}")
+    file(SHA256 "${patch}" hash)
+    string(SUBSTRING "${hash}" 0 12 hash)
+    set(source "${FETCHCONTENT_BASE_DIR}/${dependency}-windows-${hash}-src")
+    set(_uvco_patched_${dependency}_dir "${source}" PARENT_SCOPE)
+    set(_uvco_${dependency}_patch SOURCE_DIR "${source}" PATCH_COMMAND
+        "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}" "-DPATCH_FILE=${patch}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/applyDependencyPatch.cmake" PARENT_SCOPE)
+endfunction()
+
 # ---- co2 ----------------------------------------------------------------------
 # co2 的预览包拒绝任何数字版本请求，因此不带版本查找。
 if(NOT TARGET co2::co2)
@@ -38,9 +51,15 @@ if(TARGET co2::co2)
 else()
     message(STATUS "uvco: fetching co2 (${UVCO_CO2_GIT_TAG})")
     set(CO2_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(_uvco_co2_patch)
+    if(MSVC AND UVCO_CO2_GIT_TAG STREQUAL "cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040"
+            AND NOT FETCHCONTENT_SOURCE_DIR_CO2)
+        uvco_windows_patch(co2 cdfa0ac-frame-alignment.patch)
+    endif()
     FetchContent_Declare(co2
         GIT_REPOSITORY ${UVCO_CO2_GIT_REPOSITORY}
-        GIT_TAG ${UVCO_CO2_GIT_TAG})
+        GIT_TAG ${UVCO_CO2_GIT_TAG}
+        ${_uvco_co2_patch})
     FetchContent_MakeAvailable(co2)
     # Dependencies are not bundled into uvco's install. They can be installed
     # independently from their own build directories when desired.
@@ -80,16 +99,7 @@ if(NOT UVCO_LIBUV_TARGET)
     set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
     set(_uvco_libuv_patch)
     if(WIN32 AND UVCO_LIBUV_GIT_TAG STREQUAL "v1.48.0" AND NOT FETCHCONTENT_SOURCE_DIR_LIBUV)
-        find_package(Git REQUIRED)
-        set(_uvco_patch_file "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libuv/v1.48.0-windows.patch")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_uvco_patch_file}")
-        file(SHA256 "${_uvco_patch_file}" _uvco_patch_hash)
-        string(SUBSTRING "${_uvco_patch_hash}" 0 12 _uvco_patch_hash)
-        # Keep the upstream checkout for other tags and other patch revisions pristine.
-        set(_uvco_patched_libuv_dir "${FETCHCONTENT_BASE_DIR}/libuv-windows-${_uvco_patch_hash}-src")
-        set(_uvco_libuv_patch SOURCE_DIR "${_uvco_patched_libuv_dir}" PATCH_COMMAND
-            "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libuv/apply-windows-patch.cmake")
+        uvco_windows_patch(libuv v1.48.0-windows.patch)
     endif()
     FetchContent_Declare(libuv
         GIT_REPOSITORY https://github.com/libuv/libuv.git

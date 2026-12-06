@@ -134,8 +134,8 @@ static void validation() {
     auto a = KcpCore::create(7, CoreOptions{}, {&ab, &Wire::output});
     auto b = KcpCore::create(7, CoreOptions{}, {&ba, &Wire::output});
     CHECK(a && b);
-    std::vector<char> small(3, 'q');
-    CHECK(a->sendMessage(buffer(small)));
+    std::vector<char> payload(3, 'q');
+    CHECK(a->sendMessage(buffer(payload)));
     a->update(0);
     a->update(20);
     CHECK(ab.count > 0);

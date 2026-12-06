@@ -1,0 +1,17 @@
+diff --git a/include/co2/detail/frame.hpp b/include/co2/detail/frame.hpp
+index 25254d8..aec190a 100644
+--- a/include/co2/detail/frame.hpp
++++ b/include/co2/detail/frame.hpp
+@@ -86,4 +86,6 @@ template <class Promise> struct HasReturnError {
+ // 帧中与 allocator 无关的部分。Body 的 operator() 以它为上下文，因此每个协程体只
+ // 实例化一份 step 逻辑，不随 allocator 变化。
++// Inline storage must satisfy the alignment of the captured parameters and body.
++CO2_DETAIL_MSVC_WARNING_PUSH_DISABLE(4324)
+ template <class Promise, class Params, class Body> struct FrameCore {
+     using InitialAwaiter =
+@@ -320,4 +322,5 @@ template <class Promise, class Params, class Body> struct FrameCore {
+     void destroySelf() noexcept { prefix.header.destroy(&prefix.header); }
+ };
++CO2_DETAIL_MSVC_WARNING_POP
+
+ // 宏生成的 Body 的空基类：让成员初始化列表在没有参数时也有合法的首项。

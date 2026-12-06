@@ -1,2 +1,0 @@
-# git apply requires LF patch records even with core.autocrlf on Windows.
-*.patch text eol=lf

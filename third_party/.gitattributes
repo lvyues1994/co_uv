@@ -1,0 +1,2 @@
+# Preserve LF patch records for git apply under core.autocrlf on Windows.
+*.patch text eol=lf

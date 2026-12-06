@@ -193,11 +193,11 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            build/ci/_deps/co2-src
+            build/ci/_deps/co2-windows-*-src
             build/ci/_deps/libuv-windows-*-src
-          key: ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'third_party/libuv/**') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'third_party/**/*.patch') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'third_party/libuv/**') }}-
+            ${{ runner.os }}-${{ runner.arch }}-msvc-ci1-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'third_party/**/*.patch') }}-
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       - name: Configure fetched static libuv and co2
         run: |

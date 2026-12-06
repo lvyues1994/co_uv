@@ -157,14 +157,14 @@ TEST_CASE("Udp: short buffer truncates one datagram; the next recv gets the next
     Udp tx{loop};
     SocketAddress const addr = bindLocal(rx);
     std::string const big(100, 'b');
-    std::string const small{"next"};
+    std::string const nextPayload{"next"};
     CHECK(uvco::run(loop, sendTo(tx, addr, uvco::buffer(big))));
-    CHECK(uvco::run(loop, sendTo(tx, addr, uvco::buffer(small))));
+    CHECK(uvco::run(loop, sendTo(tx, addr, uvco::buffer(nextPayload))));
     std::vector<char> buf(10);
     Result<Datagram> d = uvco::run(loop, recvOnce(rx, buf));
     CHECK(d && d->size == 10 && d->truncated && text(buf, d) == std::string(10, 'b'));
     d = uvco::run(loop, recvOnce(rx, buf));
-    CHECK(d && not d->truncated && text(buf, d) == small);
+    CHECK(d && not d->truncated && text(buf, d) == nextPayload);
 }
 
 // 接收端每次恢复后立刻再 recv（推迟的停止看到新的等待者，不停止）。
