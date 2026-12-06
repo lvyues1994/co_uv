@@ -16,10 +16,11 @@ Signal/phase hooks、Process/capture、DNS resolver/cache、Happy Eyeballs 核�
 
 ## 要求
 
-- C++14 编译器（已测试 g++ 13、clang++ 18）
+- C++14 编译器（已测试 g++ 13、clang++ 18）。MSVC 需要一致的预处理器和 lambda 语义。链接 `uvco::uvco` 时 CMake 会传递相应选项。
 - CMake ≥ 3.14（使用 CMakePresets.json 需 ≥ 3.21）
 - libuv ≥ 1.40：优先 `find_package(libuv)`，其次 pkg-config，最后 FetchContent（v1.48.0）。Windows 默认下载的 v1.48.0 会应用[源码补丁](third_party/libuv/v1.48.0-windows.patch)。通过 `FETCHCONTENT_SOURCE_DIR_LIBUV` 提供本地源码时，调用方管理该源码及其补丁。
 - co2：优先 `find_package(co2 CONFIG)`，否则 FetchContent（固定提交 `cdfa0ac9b26cf8ca9431b1b3a3dffc4d0c879040`，见 `UVCO_CO2_GIT_TAG`）。`find_package(co2)` 必须通过 `cmake/co2_capability.cpp`（就地左值等待、`TaskAccess::stateOf`、`join()` / `syncWait` 返回 `co2::optional`、`scheduleOn` 作为取消点；要求 cb51fc2 或更新）
+  MSVC 上默认下载的 co2 会应用[协程帧补丁](third_party/co2/cdfa0ac-frame-alignment.patch)，仅在帧模板内抑制预期对齐填充触发的 C4324 警告。使用已安装的 co2 或 `FETCHCONTENT_SOURCE_DIR_CO2` 时，补丁由调用方管理。
 
 ## 构建与测试
 

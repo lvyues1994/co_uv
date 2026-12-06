@@ -119,6 +119,11 @@ endif()
 add_library(uvco INTERFACE)
 add_library(uvco::uvco ALIAS uvco)
 target_compile_features(uvco INTERFACE cxx_std_14)
+# co2 forwards coroutine parameters inside a lambda. MSVC's legacy lambda
+# processor can turn a by-value parameter into an lvalue and copy a move-only Task.
+set(_uvco_msvc_lambda "$<IF:$<VERSION_LESS:$<CXX_COMPILER_VERSION>,19.28>,/experimental:newLambdaProcessor,/Zc:lambda>")
+target_compile_options(uvco INTERFACE
+    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:${_uvco_msvc_lambda}>")
 if(UNIX AND NOT APPLE AND CMAKE_SIZEOF_VOID_P LESS 8)
     target_compile_definitions(uvco INTERFACE _FILE_OFFSET_BITS=64)
 endif()
