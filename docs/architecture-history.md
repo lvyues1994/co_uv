@@ -311,7 +311,7 @@ timer 已经遵循这一规则（§8 原待定问题据此关闭）。
   （`sockaddr_in6`），awaiter 放得进 co2 的内联槽。发起后不可取消；超过 65535 字节 → `EMSGSIZE`。
 - 取消 `recv` → `Errc::canceled`（先停止规则同 stream）；`close()` / Loop 析构 → 挂起的 recv / send
   以 `Errc::aborted` 结束。同一套接字上同时两个 `recv()` 是契约违规。
-- 已连接套接字收到 ICMP 端口不可达时 `recv()` 返回 `Errc::connection_refused`，套接字仍可用。
+- 已连接的 UDP 套接字收到 ICMP 端口不可达后仍可用。Linux 上 `recv()` 返回 `Errc::connection_refused`。Windows 上 libuv 忽略该通知，`recv()` 继续等待数据报。
 
 ### 4.8 fs
 

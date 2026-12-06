@@ -4,6 +4,11 @@
 #include <string>
 #include <thread>
 #include <uv.h>
+#ifdef _WIN32
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
 int main(int argc,char** argv) {
  if(argc<2)return 2;
  std::string mode{argv[1]};
@@ -12,7 +17,12 @@ int main(int argc,char** argv) {
   double seconds=argc>2 ? std::atof(argv[2]) : 30;
   std::this_thread::sleep_for(std::chrono::duration<double>{seconds});return 0;
  }
- if(mode=="echo"){std::cout<<(argc>2 ? argv[2] : "")<<'\n';return 0;}
+ if(mode=="echo"){
+#ifdef _WIN32
+  if(_setmode(_fileno(stdout), _O_BINARY) == -1) return 3;
+#endif
+  std::cout<<(argc>2 ? argv[2] : "")<<'\n';return 0;
+ }
  if(mode=="duplex"){std::cout<<std::string(131072,'o')<<std::flush;std::cerr<<std::string(131072,'e')<<std::flush;std::cout<<std::cin.rdbuf();return 0;}
  if(mode=="cat"){std::cout<<std::cin.rdbuf();return 0;}
  if(mode=="envcwd") {

@@ -236,7 +236,14 @@ TEST_CASE("Udp: connect, send(data) to the peer, peerAddress, disconnect") {
     CHECK(not r && r.error() == Errc::invalid_argument);
 }
 
-TEST_CASE("Udp: ICMP port unreachable on a connected socket -> connection_refused, socket usable") {
+auto recvWithDeadline(Loop& loop, Udp& udp, std::vector<char>& buf)
+    CO2_BEG(co2::Task<Result<Datagram>>, (loop, udp, buf), Result<Datagram> d{Errc::canceled};) {
+    CO2_AWAIT_SET(d, uvco::timeout(loop, 500ms, udp.recv(uvco::buffer(buf))));
+    CO2_RETURN(d);
+}
+CO2_END
+
+TEST_CASE("Udp: connected socket remains usable after ICMP port unreachable") {
     uvco::Loop loop;
     SocketAddress dead;
     {
@@ -248,24 +255,26 @@ TEST_CASE("Udp: ICMP port unreachable on a connected socket -> connection_refuse
     CHECK(udp.connect(dead));
     std::string const msg{"anyone?"};
     std::vector<char> buf(64);
-    CHECK(uvco::run(loop, sendConnected(udp, uvco::buffer(msg))));
-    // 错误可能在 recv 挂起之前或之后到达；两种路径都交给这个 recv。
-    Result<Datagram> d = uvco::run(loop, recvOnce(udp, buf));
-    CHECK(not d && d.error() == Errc::connection_refused);
-    uvco::drain(loop);
-    CHECK(not receiving(udp));
-    CHECK(uvco::run(loop, sendConnected(udp, uvco::buffer(msg))));
-    d = uvco::run(loop, recvOnce(udp, buf));
-    CHECK(not d && d.error() == Errc::connection_refused);
-    uvco::drain(loop);
-    CHECK(not receiving(udp));
+#ifdef _WIN32
+    // libuv ignores ICMP port-unreachable notifications on Windows.
+    constexpr Errc expected = Errc::timed_out;
+#else
+    constexpr Errc expected = Errc::connection_refused;
+#endif
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CHECK(uvco::run(loop, sendConnected(udp, uvco::buffer(msg))));
+        auto d = uvco::run(loop, recvWithDeadline(loop, udp, buf));
+        CHECK(not d && d.error() == expected);
+        uvco::drain(loop);
+        CHECK(not receiving(udp));
+    }
     // 连向一个活着的对端后照常工作。
     Udp live{loop};
     SocketAddress const addr = bindLocal(live);
     CHECK(udp.disconnect());
     CHECK(udp.connect(addr));
     CHECK(uvco::run(loop, sendConnected(udp, uvco::buffer(msg))));
-    d = uvco::run(loop, recvOnce(live, buf));
+    auto d = uvco::run(loop, recvWithDeadline(loop, live, buf));
     CHECK(text(buf, d) == msg);
 }
 

@@ -2,12 +2,41 @@
 #include "test.hpp"
 #include "uvco/uvco.hpp"
 namespace {
-auto blocked(uvco::Loop& loop,co2::stop_source& stop,bool deadline) CO2_BEG(co2::Task<>,(loop,stop,deadline),uvco::Tcp server{loop};uvco::Tcp client{loop};uvco::Tcp peer;uvco::Result<uvco::Tcp> accepted;uvco::Result<void> r;std::string bytes;int size=4096;uv_timer_t* timer=nullptr;) {
- CHECK(server.bind(*uvco::SocketAddress::ipv4("127.0.0.1",0)));CHECK(server.listen());
+void limitReceiveBuffer(uvco::Tcp& socket) {
+    int size = 4096;
+    CHECK(uv_recv_buffer_size(reinterpret_cast<uv_handle_t*>(socket.raw()), &size) == 0);
+}
+
+void listenWithSmallWindow(uvco::Tcp& server) {
+    CHECK(server.bind(*uvco::SocketAddress::ipv4("127.0.0.1", 0)));
+    limitReceiveBuffer(server);
+    CHECK(server.listen());
+}
+
+void fillSendBuffer(uvco::Tcp& client, uvco::Tcp& peer) {
+    limitReceiveBuffer(peer);
+    int size = 4096;
+    CHECK(uv_send_buffer_size(reinterpret_cast<uv_handle_t*>(client.raw()), &size) == 0);
+
+    // A single large loopback write can succeed even with a small SO_SNDBUF.
+    char bytes[16384]{};
+    uv_buf_t chunk = uv_buf_init(bytes, sizeof(bytes));
+    std::size_t sent = 0;
+    for (;;) {
+        int const count = uv_try_write(reinterpret_cast<uv_stream_t*>(client.raw()), &chunk, 1);
+        if (count == UV_EAGAIN) return;
+        CHECK(count > 0);
+        sent += static_cast<std::size_t>(count);
+        CHECK(sent < (32U << 20));
+    }
+}
+
+auto blocked(uvco::Loop& loop,co2::stop_source& stop,bool deadline) CO2_BEG(co2::Task<>,(loop,stop,deadline),uvco::Tcp server{loop};uvco::Tcp client{loop};uvco::Tcp peer;uvco::Result<uvco::Tcp> accepted;uvco::Result<void> r;std::string bytes;uv_timer_t* timer=nullptr;) {
+ listenWithSmallWindow(server);
  CO2_AWAIT_SET(r,client.connect(*server.localAddress()));CHECK(r);
  CO2_AWAIT_SET(accepted,server.accept());CHECK(accepted);peer=std::move(*accepted);
- CHECK(uv_send_buffer_size(reinterpret_cast<uv_handle_t*>(client.raw()),&size)==0);
  bytes.assign(8U<<20,'x');
+ fillSendBuffer(client,peer);
  if(!deadline){
  timer=new uv_timer_t{};CHECK(uv_timer_init(loop.raw(),timer)==0);timer->data=&stop;
  CHECK(uv_timer_start(timer,[](uv_timer_t* t){static_cast<co2::stop_source*>(t->data)->request_stop();uv_close(reinterpret_cast<uv_handle_t*>(t),[](uv_handle_t* h){delete reinterpret_cast<uv_timer_t*>(h);});},20,0)==0);
@@ -38,12 +67,12 @@ auto singleWrite(uvco::Tcp& client, std::string const& bytes)
 auto timedDualWrites(uvco::Loop& loop)
  CO2_BEG(co2::Task<>,(loop),uvco::Tcp server{loop};uvco::Tcp client{loop};uvco::Tcp peer;
  uvco::Result<uvco::Tcp> accepted;uvco::Result<void> r;uvco::Result<std::tuple<>> both;
- std::string bytes;int size=4096;) {
- CHECK(server.bind(*uvco::SocketAddress::ipv4("127.0.0.1",0)));CHECK(server.listen());
+ std::string bytes;) {
+ listenWithSmallWindow(server);
  CO2_AWAIT_SET(r,client.connect(*server.localAddress()));CHECK(r);
  CO2_AWAIT_SET(accepted,server.accept());CHECK(accepted);peer=std::move(*accepted);
- CHECK(uv_send_buffer_size(reinterpret_cast<uv_handle_t*>(client.raw()),&size)==0);
  bytes.assign(8U<<20,'y');
+ fillSendBuffer(client,peer);
  CO2_AWAIT_SET(both,uvco::timeout(loop,std::chrono::milliseconds{20},
   uvco::whenAllResults(singleWrite(client,bytes),singleWrite(client,bytes))));
  CHECK(!both);CHECK(both.error()==uvco::Errc::timed_out);
